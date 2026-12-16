@@ -1,0 +1,93 @@
+"""Runs the model's command lines on a device, one line at a time, and stops at once on barge-in or touch."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from .protocol import ActResult, Command, CommandError, Screen, compress, parse_line
+
+# A tap on an element whose words match this pattern needs a spoken "yes" first.
+RISKY = re.compile(
+    r"\b(pay|buy|purchase|checkout|place order|order now|send|delete|remove|transfer|book|confirm|request \w+|submit)\b",
+    re.I,
+)
+
+
+class Device(Protocol):
+    async def observe(self) -> Screen: ...
+    async def act(self, snapshot_id: str, command: Command) -> ActResult: ...
+
+
+@dataclass
+class RunReport:
+    done: list[str] = field(default_factory=list)
+    stopped: str | None = None  # why the run stopped early
+    screen: Screen | None = None
+
+    def for_model(self) -> str:
+        lines = [f"done: {d}" for d in self.done]
+        if self.stopped:
+            lines.append(f"stopped: {self.stopped}")
+        if self.screen:
+            lines.append(compress(self.screen))
+        return "\n".join(lines)
+
+
+class Runner:
+    """Holds the latest screen and runs command lines against it."""
+
+    def __init__(self, device: Device) -> None:
+        self.device = device
+        self.screen: Screen | None = None
+        self._cancel = asyncio.Event()
+        self._lock = asyncio.Lock()
+
+    def cancel(self, reason: str = "user spoke") -> None:
+        """Barge-in or user touch: drop every queued command. The command in flight finishes."""
+        self._cancel_reason = reason
+        self._cancel.set()
+
+    async def observe(self) -> Screen:
+        self.screen = await self.device.observe()
+        return self.screen
+
+    async def run(self, text: str, confirmed: bool = False) -> RunReport:
+        async with self._lock:
+            self._cancel.clear()
+            report = RunReport()
+            planned = self.screen or await self.observe()
+            lines = [l for l in text.splitlines() if l.strip()]
+            for i, line in enumerate(lines):
+                if self._cancel.is_set():
+                    report.stopped = f"{self._cancel_reason}; skipped {len(lines) - i} command(s)"
+                    break
+                try:
+                    cmd = parse_line(line)
+                except CommandError as exc:
+                    report.stopped = str(exc)
+                    break
+                if cmd.op == "wait":
+                    await asyncio.sleep((cmd.ms or 0) / 1000)
+                    report.done.append(str(cmd))
+                    continue
+                if cmd.op == "tap" and not confirmed:
+                    el = planned.by_id(cmd.target) if cmd.target is not None else None
+                    if el and RISKY.search(f"{el.label} {el.value}"):
+                        report.stopped = (
+                            f"needs_confirmation: '{el.label}' is a risky step. Ask the user; "
+                            "call again with confirmed=true only after a clear yes"
+                        )
+                        break
+                result = await self.device.act(planned.snapshot_id, cmd)
+                if not result.ok:
+                    report.stopped = f"{cmd}: {result.error} ({result.detail or ''})"
+                    break
+                report.done.append(str(cmd))
+                # The next line plans on the screen that this command produced.
+                if i < len(lines) - 1 and cmd.op != "type":
+                    planned = await self.observe()
+            report.screen = await self.observe()
+            return report

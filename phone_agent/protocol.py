@@ -1,0 +1,192 @@
+"""Device protocol v1. Shared by the agent worker and every device client (iOS bridge, Android app).
+
+Transport: LiveKit. The worker calls two RPC methods on the device participant:
+  device.observe  {}                                  -> Screen JSON
+  device.act      {"v":1,"snapshot_id":..,"command":{..}} -> ActResult JSON
+The device publishes events on the data topic "device.event":
+  {"type":"screen_changed","snapshot_id":".."}   and   {"type":"user_touch"}
+See PROTOCOL.md for the full description.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shlex
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+VERSION = 1
+RPC_OBSERVE = "device.observe"
+RPC_ACT = "device.act"
+EVENT_TOPIC = "device.event"
+
+OPS = ("tap", "type", "swipe", "back", "home", "open", "wait")
+DIRECTIONS = ("up", "down", "left", "right")
+
+
+@dataclass
+class Element:
+    id: int
+    type: str
+    label: str = ""
+    value: str = ""
+    hint: str = ""
+    rect: tuple[int, int, int, int] = (0, 0, 0, 0)  # x, y, width, height in screen points
+    enabled: bool = True
+    actions: list[str] = field(default_factory=lambda: ["tap"])
+
+    @property
+    def center(self) -> tuple[int, int]:
+        x, y, w, h = self.rect
+        return x + w // 2, y + h // 2
+
+    def key(self) -> tuple[str, str, tuple[int, int, int, int]]:
+        """Identity of an element across two snapshots: same type, label and place."""
+        return (self.type, self.label, tuple(self.rect))
+
+
+@dataclass
+class Screen:
+    platform: str  # "ios" or "android"
+    app: str
+    width: int
+    height: int
+    elements: list[Element]
+    snapshot_id: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.snapshot_id:
+            self.snapshot_id = snapshot_id_for(self.elements)
+
+    def by_id(self, element_id: int) -> Element | None:
+        return next((e for e in self.elements if e.id == element_id), None)
+
+    def to_json(self) -> str:
+        d = asdict(self)
+        d["v"] = VERSION
+        return json.dumps(d)
+
+    @classmethod
+    def from_json(cls, text: str) -> "Screen":
+        d = json.loads(text)
+        d.pop("v", None)
+        d["elements"] = [Element(**{**e, "rect": tuple(e["rect"])}) for e in d["elements"]]
+        return cls(**d)
+
+
+def snapshot_id_for(elements: list[Element]) -> str:
+    raw = "|".join(f"{e.type}:{e.label}:{e.value}:{e.rect}" for e in elements)
+    return hashlib.sha1(raw.encode()).hexdigest()[:10]
+
+
+def compress(screen: Screen, max_elements: int = 120) -> str:
+    """The screen as short text lines for the model: '#12 Button "Request UberX" [tap]'."""
+    lines = [f"screen {screen.snapshot_id} app={screen.app} {screen.width}x{screen.height}"]
+    for e in screen.elements[:max_elements]:
+        text = e.label or e.hint
+        parts = [f"#{e.id}", e.type]
+        if text:
+            parts.append(json.dumps(text[:80], ensure_ascii=False))
+        if e.value and e.value != e.label:
+            parts.append(f"value={json.dumps(e.value[:60], ensure_ascii=False)}")
+        if not e.enabled:
+            parts.append("disabled")
+        parts.append("[" + ",".join(e.actions) + "]")
+        lines.append(" ".join(parts))
+    if len(screen.elements) > max_elements:
+        lines.append(f"... {len(screen.elements) - max_elements} more elements")
+    return "\n".join(lines)
+
+
+@dataclass
+class Command:
+    op: str
+    target: int | None = None
+    text: str | None = None
+    direction: str | None = None
+    app: str | None = None
+    ms: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {k: v for k, v in asdict(self).items() if v is not None}
+
+    def __str__(self) -> str:
+        bits = [self.op]
+        if self.target is not None:
+            bits.append(f"#{self.target}")
+        for v in (self.text, self.direction, self.app, self.ms):
+            if v is not None:
+                bits.append(json.dumps(v) if isinstance(v, str) and " " in v else str(v))
+        return " ".join(bits)
+
+
+class CommandError(ValueError):
+    pass
+
+
+def parse_line(line: str) -> Command:
+    """Parse one command line. Grammar:
+    tap #N | type #N "text" | swipe up|down|left|right | back | home | open <app id> | wait <ms>
+    """
+    try:
+        words = shlex.split(line.strip())
+    except ValueError as exc:
+        raise CommandError(f"bad quotes in {line!r}") from exc
+    if not words:
+        raise CommandError("empty line")
+    op, args = words[0].lower(), words[1:]
+    target = lambda s: int(re.sub(r"^#", "", s))  # noqa: E731
+    try:
+        if op == "tap" and len(args) == 1:
+            return Command("tap", target=target(args[0]))
+        if op == "type" and len(args) >= 2:
+            return Command("type", target=target(args[0]), text=" ".join(args[1:]))
+        if op == "swipe" and len(args) == 1 and args[0].lower() in DIRECTIONS:
+            return Command("swipe", direction=args[0].lower())
+        if op in ("back", "home") and not args:
+            return Command(op)
+        if op == "open" and len(args) == 1:
+            return Command("open", app=args[0])
+        if op == "wait" and len(args) == 1:
+            return Command("wait", ms=min(int(args[0]), 5000))
+    except ValueError as exc:
+        raise CommandError(f"bad argument in {line!r}") from exc
+    raise CommandError(f"unknown command {line!r}")
+
+
+def parse_commands(text: str) -> list[Command]:
+    return [parse_line(l) for l in text.splitlines() if l.strip() and not l.strip().startswith("//")]
+
+
+@dataclass
+class ActResult:
+    ok: bool
+    error: str | None = None  # stale_target | no_target | unsupported | device_error
+    detail: str | None = None
+
+    def to_json(self) -> str:
+        return json.dumps({k: v for k, v in asdict(self).items() if v is not None})
+
+    @classmethod
+    def from_json(cls, text: str) -> "ActResult":
+        return cls(**json.loads(text))
+
+
+def resolve_target(cmd: Command, planned: Screen | None, current: Screen) -> Element | ActResult:
+    """Find the element that the command meant, in the current screen.
+
+    The model plans on snapshot `planned`. If the screen changed since then, the element must still be
+    there with the same type, label and place; otherwise the device refuses with stale_target.
+    """
+    if cmd.target is None:
+        return ActResult(False, "no_target", "command needs #N")
+    if planned is None or planned.snapshot_id == current.snapshot_id:
+        el = current.by_id(cmd.target)
+        return el if el else ActResult(False, "no_target", f"#{cmd.target} not on screen")
+    old = planned.by_id(cmd.target)
+    if old is None:
+        return ActResult(False, "no_target", f"#{cmd.target} not in snapshot {planned.snapshot_id}")
+    match = next((e for e in current.elements if e.key() == old.key()), None)
+    return match if match else ActResult(False, "stale_target", f"#{cmd.target} {old.label!r} moved or is gone")

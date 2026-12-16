@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Phone Agent</string>
+    <string name="service_label">Phone Agent control</string>
+    <string name="service_description">Lets the voice agent read the screen and tap, type and swipe for you while you talk to it.</string>
+</resources>
