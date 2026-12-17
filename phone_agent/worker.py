@@ -11,7 +11,7 @@ import logging
 import os
 
 from livekit import rtc
-from livekit.agents import Agent, AgentServer, AgentSession, JobContext, RunContext, cli, function_tool
+from livekit.agents import Agent, AgentServer, AgentSession, JobContext, RunContext, cli, function_tool, room_io
 from livekit.plugins import google
 
 from .device_rpc import LiveKitDevice
@@ -80,7 +80,10 @@ async def entrypoint(ctx: JobContext) -> None:
         if event.get("type") == "user_touch":
             runner.cancel("user touched the screen")
 
-    await session.start(agent=PhoneAgent(runner), room=ctx.room)
+    # Link voice to the user, never to the phone bridge (it joins first, and RoomIO links the first participant).
+    user = os.environ.get("USER_IDENTITY", "me")
+    await session.start(agent=PhoneAgent(runner), room=ctx.room,
+                        room_options=room_io.RoomOptions(participant_identity=user))
     await session.generate_reply(instructions="Greet the user in five words and ask what to do on the phone.")
 
 
