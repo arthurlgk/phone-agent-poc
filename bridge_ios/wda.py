@@ -25,35 +25,92 @@ SKIP = {"Application", "Window", "Other", "Group", "ScrollView", "Table", "Colle
         "TabBar", "Toolbar", "Keyboard", "StatusBar"}
 
 
-def flatten(node: dict[str, Any], out: list[Element], app: list[str], size: tuple[int, int] = (0, 0)) -> None:
+# Common iOS apps, so the model can say "open Settings" instead of a bundle id.
+APP_IDS = {
+    "settings": "com.apple.Preferences", "notes": "com.apple.mobilenotes", "safari": "com.apple.mobilesafari",
+    "messages": "com.apple.MobileSMS", "mail": "com.apple.mobilemail", "maps": "com.apple.Maps",
+    "photos": "com.apple.mobileslideshow", "camera": "com.apple.camera", "clock": "com.apple.mobiletimer",
+    "calendar": "com.apple.mobilecal", "reminders": "com.apple.reminders", "phone": "com.apple.mobilephone",
+    "contacts": "com.apple.MobileAddressBook", "app store": "com.apple.AppStore", "music": "com.apple.Music",
+    "weather": "com.apple.weather", "calculator": "com.apple.calculator", "files": "com.apple.DocumentsApp",
+    "wallet": "com.apple.Passbook", "health": "com.apple.Health", "facetime": "com.apple.facetime",
+    "uber": "com.ubercab.UberClient", "whatsapp": "net.whatsapp.WhatsApp", "airbnb": "com.airbnb.app",
+}
+
+# A row (Cell) or control that has its own label speaks for its children: their text is already in its label.
+OWNERS = {"Button", "Cell", "Link", "Switch", "Tab", "Icon", "MenuItem", "TextField", "SecureTextField",
+          "SearchField", "TextView"}
+
+
+def _text(node: dict[str, Any]) -> str:
+    return str(node.get("label") or node.get("name") or "")
+
+
+def _decorative_image(label: str) -> bool:
+    # No label, an SF Symbol name ("chevron.forward"), or an asset name ("mealType3140Colorful").
+    return not label or ("." in label and " " not in label) or (" " not in label and any(c.isdigit() for c in label))
+
+
+def flatten(node: dict[str, Any], out: list[Element], app: list[str], size: tuple[int, int] = (0, 0),
+            below: list[int] | None = None, owner: str | None = None) -> None:
+    """Walk the WDA tree and keep one line per thing a person would see or touch.
+
+    owner is the label of the nearest kept row/control above this node. Children whose text is part of that
+    label (the row's title, its chevron and icon) are dropped, so one Settings row is one line, not five."""
     kind = node.get("type", "")
     if kind == "Application" and not app:
-        app.append(node.get("rawIdentifier") or node.get("name") or node.get("label") or "")
+        app.append(node.get("rawIdentifier") or _text(node))
     visible = node.get("isVisible", node.get("visible", "1")) not in ("0", False, 0)
-    label = node.get("label") or node.get("name") or ""
+    label = _text(node)
     value = node.get("value") or ""
     rect = node.get("rect") or {}
     r = (int(rect.get("x", 0)), int(rect.get("y", 0)), int(rect.get("width", 0)), int(rect.get("height", 0)))
     # WDA's own "visible" check is slow, so we skip it in the query and keep elements whose center is on screen.
     cx, cy = r[0] + r[2] // 2, r[1] + r[3] // 2
     on_screen = not size[0] or (0 <= cx < size[0] and 0 <= cy < size[1])
-    keep = visible and on_screen and r[2] > 0 and r[3] > 0 and kind not in SKIP and (kind in ACTIONABLE or label or value)
+    keep = visible and r[2] > 0 and r[3] > 0 and kind not in SKIP and (kind in ACTIONABLE or label or value)
+    if keep and kind == "Image" and _decorative_image(label):
+        keep = False
+    if keep and kind == "Cell" and not label:
+        keep = False  # an unlabeled row: its labeled children speak for it
+    if keep and owner is not None and kind not in ("TextField", "SecureTextField", "SearchField", "TextView"):
+        if not label or label in owner or (kind == "Switch" and not label):
+            keep = False  # repeats the row/control above it
+    if keep and kind == "Switch" and not label:
+        keep = False
+    if keep and not on_screen:
+        if below is not None and size[1] and cy >= size[1]:
+            below.append(1)
+        keep = False
+    child_owner = owner
     if keep:
         enabled = node.get("isEnabled", node.get("enabled", "1")) not in ("0", False, 0)
         out.append(Element(
-            id=len(out) + 1, type=kind, label=str(label), value=str(value) if value != label else "",
+            id=len(out) + 1, type=kind, label=label, value=str(value) if value != label else "",
             hint=str(node.get("placeholderValue") or ""), rect=r, enabled=enabled,
             actions=ACTIONABLE.get(kind, ["tap"]),
         ))
+        if kind in OWNERS and label:
+            child_owner = label
     for child in node.get("children") or []:
-        flatten(child, out, app, size)
+        flatten(child, out, app, size, below, child_owner)
 
 
 def screen_from_source(source: dict[str, Any], width: int, height: int) -> Screen:
     elements: list[Element] = []
     app: list[str] = []
-    flatten(source, elements, app, (width, height))
-    return Screen(platform="ios", app=app[0] if app else "", width=width, height=height, elements=elements)
+    below: list[int] = []
+    flatten(source, elements, app, (width, height), below)
+    keys = [e for e in elements if e.type == "Key"]
+    if len(keys) > 5:  # the keyboard: one line, not 30 keys. Use type #N on the field instead.
+        elements = [e for e in elements if e.type != "Key"]
+        elements.append(Element(id=0, type="Keyboard", label="keyboard is open", rect=keys[0].rect, actions=[]))
+    if below:
+        elements.append(Element(id=0, type="More", label="more items below: swipe up to see them",
+                                rect=(0, height - 1, 1, 1), actions=[]))
+    for i, e in enumerate(elements, 1):
+        e.id = i
+    return Screen(platform="ios", app=(app[0] if app else "") or "Home Screen", width=width, height=height, elements=elements)
 
 
 class WDA:
@@ -63,6 +120,7 @@ class WDA:
         self.size = (0, 0)
         self.last: dict[str, Screen] = {}  # recent snapshots, so a command can name the screen it planned on
         self._inflight: asyncio.Task[Screen] | None = None  # WDA serves one tree read at a time: share it
+        self._acted = False  # an action ran since the last read: the next read must start after it and settle
 
     async def _call(self, method: str, path: str, body: dict | None = None) -> Any:
         r = await self.http.request(method, path, json=body)
@@ -73,6 +131,9 @@ class WDA:
 
     async def start(self) -> None:
         await self._call("GET", "/status")
+        await self._new_session()
+
+    async def _new_session(self) -> None:
         r = await self.http.post("/session", json={"capabilities": {"alwaysMatch": {}}})
         self.session = r.json().get("sessionId") or r.json()["value"]["sessionId"]
         size = await self._call("GET", f"/session/{self.session}/window/size")
@@ -85,8 +146,20 @@ class WDA:
         """Read the screen. Calls that arrive while a read is running share that read, so the bridge's
         background poll and the worker's RPC do not queue behind each other on WDA."""
         if self._inflight is None or self._inflight.done():
-            self._inflight = asyncio.ensure_future(self._read())
+            self._inflight = asyncio.ensure_future(self._settled_read() if self._acted else self._read())
+            self._acted = False
         return await asyncio.shield(self._inflight)
+
+    async def _settled_read(self, tries: int = 3) -> Screen:
+        """After an action the screen animates. Read until two reads agree (at most `tries` reads)."""
+        screen = await self._read()
+        for _ in range(tries - 1):
+            await asyncio.sleep(0.25)
+            again = await self._read()
+            if again.snapshot_id == screen.snapshot_id:
+                return again
+            screen = again
+        return screen
 
     async def _read(self) -> Screen:
         source = await self._call("GET", "/source?format=json&excluded_attributes=visible,accessible")
@@ -97,6 +170,14 @@ class WDA:
         return screen
 
     async def act(self, snapshot_id: str, cmd: Command) -> ActResult:
+        result = await self._act(snapshot_id, cmd)
+        if not result.ok and result.error == "device_error" and "session" in (result.detail or "").lower():
+            await self._new_session()  # another client (or a WDA restart) replaced our session: retry once
+            result = await self._act(snapshot_id, cmd)
+        self._acted, self._inflight = True, None
+        return result
+
+    async def _act(self, snapshot_id: str, cmd: Command) -> ActResult:
         try:
             if cmd.op in ("tap", "type"):
                 current = await self.observe()
@@ -123,7 +204,8 @@ class WDA:
             elif cmd.op == "home":
                 await self._call("POST", "/wda/homescreen")
             elif cmd.op == "open":
-                await self._call("POST", self._s("/wda/apps/launch"), {"bundleId": cmd.app})
+                app = cmd.app or ""
+                await self._call("POST", self._s("/wda/apps/launch"), {"bundleId": APP_IDS.get(app.lower(), app)})
             else:
                 return ActResult(False, "unsupported", cmd.op)
         except RuntimeError as exc:

@@ -20,9 +20,20 @@ from .runner import Runner
 
 log = logging.getLogger("phone-agent")
 
-INSTRUCTIONS = """You work the user's phone for them, live, while you talk with them.
+INSTRUCTIONS = """You work the user's phone (an iPhone) for them, live, while you talk with them.
 You see the phone as text lines: '#12 Button "Request UberX" [tap]'. Act with run_commands, one command per line:
-  tap #N | type #N "text" | swipe up|down|left|right | back | home | open <bundle id> | wait <ms>
+  tap #N | type #N "text" | swipe up|down|left|right | back | home | open <app> | wait <ms>
+The #N numbers change on every screen. Use only numbers from the latest screen you got.
+How the iPhone works:
+- To start an app, use "open Settings", "open Notes", "open Safari" (an app name or a bundle id). Do not hunt
+  for icons on the home screen pages.
+- You see only what is on screen now. A "More" line means the list goes on: swipe up to see more rows.
+- In a list, tap the row (a Button or Cell line) to go into it. A row label like "Wi-Fi, Home" means
+  the row Wi-Fi with the value Home.
+- To go back, tap the back button at the top left (it is named after the previous screen). Use "back" only if
+  there is no such button.
+- In Settings, if a row is not on screen, use the Search field: type #N "General" and tap the result.
+- A Switch value="1" is on, value="0" is off.
 Rules:
 - Start acting as soon as you know the first step. Do not wait for the user to finish every detail.
 - Send short batches (1 to 4 lines). Each result shows the new screen; plan the next batch from it.
@@ -42,7 +53,9 @@ class PhoneAgent(Agent):
     @function_tool()
     async def look_at_screen(self, context: RunContext) -> str:
         """Read the current phone screen as text lines."""
-        return compress(await self.runner.observe())
+        text = compress(await self.runner.observe())
+        log.info("look_at_screen -> %s", text.replace("\n", " | ")[:600])
+        return text
 
     @function_tool()
     async def run_commands(self, context: RunContext, commands: str, confirmed: bool = False) -> str:
@@ -52,8 +65,11 @@ class PhoneAgent(Agent):
             commands: Command lines, for example 'open com.ubercab.UberClient' or 'tap #12'.
             confirmed: True only after the user said yes to a risky step.
         """
+        log.info("run_commands confirmed=%s: %s", confirmed, commands.replace("\n", " ; "))
         report = await self.runner.run(commands, confirmed=confirmed)
-        return report.for_model()
+        text = report.for_model()
+        log.info("run_commands -> %s", text.replace("\n", " | ")[:600])
+        return text
 
 
 server = AgentServer()
@@ -71,6 +87,17 @@ async def entrypoint(ctx: JobContext) -> None:
     def _barge_in(ev) -> None:  # the user started to talk: drop queued commands
         if ev.new_state == "speaking":
             runner.cancel("user spoke")
+
+    @session.on("user_input_transcribed")
+    def _log_user(ev) -> None:
+        if ev.is_final:
+            log.info("USER: %s", ev.transcript)
+
+    @session.on("conversation_item_added")
+    def _log_item(ev) -> None:
+        item = ev.item
+        if getattr(item, "role", None) == "assistant" and getattr(item, "text_content", None):
+            log.info("AGENT: %s", item.text_content)
 
     @ctx.room.on("data_received")
     def _device_event(packet: rtc.DataPacket) -> None:

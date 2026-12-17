@@ -36,6 +36,8 @@ async def main(room_name: str, identity: str, wda_url: str, poll_s: float) -> No
     serve_device(room, wda)  # RPC handlers need a connected room
     log.info("joined room %s as %s", room_name, identity)
 
+    if poll_s <= 0:  # the worker reads the screen when it needs it; a poll only competes with it on WDA
+        await asyncio.Event().wait()
     last = ""
     while True:  # tell the worker when the screen changes, so it can drop stale plans
         try:
@@ -54,7 +56,7 @@ if __name__ == "__main__":
     p.add_argument("--room", default="phone-test")
     p.add_argument("--identity", default="phone")
     p.add_argument("--wda", default="http://127.0.0.1:8100")
-    p.add_argument("--poll", type=float, default=1.0, help="seconds between screen checks")
+    p.add_argument("--poll", type=float, default=0, help="seconds between screen-change checks; 0 = off")
     a = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     asyncio.run(main(a.room, a.identity, a.wda, a.poll))
