@@ -2,16 +2,34 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 from livekit import rtc
 
-from .protocol import RPC_ACT, RPC_OBSERVE, VERSION, ActResult, Command, Screen
+from .protocol import RPC_ACT, RPC_OBSERVE, RPC_SCREENSHOT, SCREENSHOT_TOPIC, VERSION, ActResult, Command, Screen
 
 
 class LiveKitDevice:
     def __init__(self, room: rtc.Room, identity: str, timeout: float = 20.0) -> None:
         self.room, self.identity, self.timeout = room, identity, timeout
+        self._picture: asyncio.Future[bytes] | None = None
+        room.register_byte_stream_handler(SCREENSHOT_TOPIC, self._on_picture)
+
+    def _on_picture(self, reader: rtc.ByteStreamReader, sender: str) -> None:
+        async def read() -> None:
+            data = b"".join([chunk async for chunk in reader])
+            if self._picture and not self._picture.done():
+                self._picture.set_result(data)
+        asyncio.ensure_future(read())
+
+    async def screenshot(self) -> bytes:
+        """A JPEG of the phone screen. The device streams it back; the RPC only starts it."""
+        self._picture = asyncio.get_running_loop().create_future()
+        await self.room.local_participant.perform_rpc(
+            destination_identity=self.identity, method=RPC_SCREENSHOT, payload="{}", response_timeout=self.timeout
+        )
+        return await asyncio.wait_for(self._picture, self.timeout)
 
     async def observe(self) -> Screen:
         raw = await self.room.local_participant.perform_rpc(

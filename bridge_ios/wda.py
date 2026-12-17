@@ -8,6 +8,8 @@ FBSessionCommands.m, FBCustomCommands.m).
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 from typing import Any
 
 import httpx
@@ -168,6 +170,18 @@ class WDA:
         if len(self.last) > 5:
             self.last.pop(next(iter(self.last)))
         return screen
+
+    async def screenshot_jpeg(self, quality: int = 70) -> bytes:
+        """The screen as a JPEG at point size (402x874 on an iPhone 16 Pro), about 50-100 KB."""
+        from PIL import Image
+
+        png = base64.b64decode(await self._call("GET", "/screenshot"))
+        img = Image.open(io.BytesIO(png)).convert("RGB")
+        if self.size[0]:
+            img = img.resize(self.size)
+        out = io.BytesIO()
+        img.save(out, "JPEG", quality=quality)
+        return out.getvalue()
 
     async def act(self, snapshot_id: str, cmd: Command) -> ActResult:
         result = await self._act(snapshot_id, cmd)

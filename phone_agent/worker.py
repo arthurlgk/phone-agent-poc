@@ -6,6 +6,7 @@ Env:  LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET, GOOGLE_API_KEY, PHONE_ID
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
@@ -15,7 +16,7 @@ from livekit.agents import Agent, AgentServer, AgentSession, JobContext, RunCont
 from livekit.plugins import google
 
 from .device_rpc import LiveKitDevice
-from .protocol import EVENT_TOPIC, compress
+from .protocol import EVENT_TOPIC, compress, needs_picture
 from .runner import Runner
 
 log = logging.getLogger("phone-agent")
@@ -34,6 +35,9 @@ How the iPhone works:
   there is no such button.
 - In Settings, if a row is not on screen, use the Search field: type #N "General" and tap the result.
 - A Switch value="1" is on, value="0" is off.
+- Some apps (WeChat, web pages, games) have items with no name. Then you also get a picture of the screen:
+  use it to see what those items show. You can ask for a picture with look_at_screen(picture=true).
+- Say that something is open or done only after a tool result shows it on the new screen.
 Rules:
 - Start acting as soon as you know the first step. Do not wait for the user to finish every detail.
 - Send short batches (1 to 4 lines). Each result shows the new screen; plan the next batch from it.
@@ -46,14 +50,38 @@ Rules:
 
 
 class PhoneAgent(Agent):
-    def __init__(self, runner: Runner) -> None:
+    def __init__(self, runner: Runner, device: LiveKitDevice) -> None:
         super().__init__(instructions=INSTRUCTIONS)
         self.runner = runner
+        self.device = device
+
+    async def _send_picture(self) -> str:
+        """Show the model a screenshot as one video frame. Returns a note for the tool result."""
+        try:
+            from PIL import Image
+
+            jpeg = await self.device.screenshot()
+            img = Image.open(io.BytesIO(jpeg)).convert("RGBA")
+            frame = rtc.VideoFrame(img.width, img.height, rtc.VideoBufferType.RGBA, img.tobytes())
+            rt = self.session._activity.realtime_llm_session  # noqa: SLF001 - no public hook for one frame yet
+            rt.push_video(frame)
+            log.info("picture sent: %d bytes", len(jpeg))
+            return "\n(a picture of this screen was also sent to you: use it for items with no name)"
+        except Exception as exc:  # noqa: BLE001 - a missing picture must not break the turn
+            log.warning("picture failed: %s", exc)
+            return ""
 
     @function_tool()
-    async def look_at_screen(self, context: RunContext) -> str:
-        """Read the current phone screen as text lines."""
-        text = compress(await self.runner.observe())
+    async def look_at_screen(self, context: RunContext, picture: bool = False) -> str:
+        """Read the current phone screen as text lines.
+
+        Args:
+            picture: True to also get a screenshot, when the text does not say what is on screen.
+        """
+        screen = await self.runner.observe()
+        text = compress(screen)
+        if picture or needs_picture(screen):
+            text += await self._send_picture()
         log.info("look_at_screen -> %s", text.replace("\n", " | ")[:600])
         return text
 
@@ -68,6 +96,8 @@ class PhoneAgent(Agent):
         log.info("run_commands confirmed=%s: %s", confirmed, commands.replace("\n", " ; "))
         report = await self.runner.run(commands, confirmed=confirmed)
         text = report.for_model()
+        if report.screen and needs_picture(report.screen):
+            text += await self._send_picture()
         log.info("run_commands -> %s", text.replace("\n", " | ")[:600])
         return text
 
@@ -79,7 +109,8 @@ server = AgentServer()
 async def entrypoint(ctx: JobContext) -> None:
     await ctx.connect()
     identity = os.environ.get("PHONE_IDENTITY", "phone")
-    runner = Runner(LiveKitDevice(ctx.room, identity))
+    device = LiveKitDevice(ctx.room, identity)
+    runner = Runner(device)
 
     session = AgentSession(llm=google.realtime.RealtimeModel(model=os.environ.get("GEMINI_MODEL", "gemini-4-live"), voice="Puck"))
 
@@ -109,7 +140,7 @@ async def entrypoint(ctx: JobContext) -> None:
 
     # Link voice to the user, never to the phone bridge (it joins first, and RoomIO links the first participant).
     user = os.environ.get("USER_IDENTITY", "me")
-    await session.start(agent=PhoneAgent(runner), room=ctx.room,
+    await session.start(agent=PhoneAgent(runner, device), room=ctx.room,
                         room_options=room_io.RoomOptions(participant_identity=user))
     await session.generate_reply(instructions="Greet the user in five words and ask what to do on the phone.")
 

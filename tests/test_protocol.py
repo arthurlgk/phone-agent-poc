@@ -29,3 +29,12 @@ def test_stale_target():
     gone = Screen("ios", "x", 1, 1, [Element(1, "Button", "Ad", rect=(0, 0, 9, 9))])
     assert resolve_target(Command("tap", target=1), a, moved).label == "Pay"  # same element, new id
     assert resolve_target(Command("tap", target=1), a, gone).error == "stale_target"
+
+
+def test_needs_picture_when_items_have_no_name():
+    from phone_agent.protocol import Element, Screen, needs_picture
+    named = [Element(i, "Button", f"Row {i}") for i in range(1, 11)]
+    assert not needs_picture(Screen("ios", "app", 390, 844, named))
+    blank = [Element(10 + i, "Button") for i in range(1, 5)]
+    assert needs_picture(Screen("ios", "app", 390, 844, named + blank))
+    assert needs_picture(Screen("ios", "app", 390, 844, named[:1]))  # almost nothing readable

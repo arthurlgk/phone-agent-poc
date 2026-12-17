@@ -21,6 +21,16 @@ VERSION = 1
 RPC_OBSERVE = "device.observe"
 RPC_ACT = "device.act"
 EVENT_TOPIC = "device.event"
+RPC_SCREENSHOT = "device.screenshot"  # the device answers by streaming a JPEG to the caller on SCREENSHOT_TOPIC
+SCREENSHOT_TOPIC = "device.screenshot"
+
+
+def needs_picture(screen: "Screen") -> bool:
+    """True when the element list alone does not say what is on screen: many items have no name
+    (WeChat article cards, chat bubbles, web pages, games). Then the model also gets a screenshot."""
+    items = [e for e in screen.elements if e.type not in ("More", "Keyboard")]
+    unnamed = [e for e in items if not (e.label or e.value or e.hint)]
+    return len(items) < 3 or len(unnamed) >= 4 or len(unnamed) >= 0.3 * len(items)
 
 OPS = ("tap", "type", "swipe", "back", "home", "open", "wait")
 DIRECTIONS = ("up", "down", "left", "right")
