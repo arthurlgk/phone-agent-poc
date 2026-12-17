@@ -10,7 +10,7 @@ from .protocol import RPC_ACT, RPC_OBSERVE, VERSION, ActResult, Command, Screen
 
 
 class LiveKitDevice:
-    def __init__(self, room: rtc.Room, identity: str, timeout: float = 8.0) -> None:
+    def __init__(self, room: rtc.Room, identity: str, timeout: float = 20.0) -> None:
         self.room, self.identity, self.timeout = room, identity, timeout
 
     async def observe(self) -> Screen:

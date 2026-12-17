@@ -25,7 +25,7 @@ SKIP = {"Application", "Window", "Other", "Group", "ScrollView", "Table", "Colle
         "TabBar", "Toolbar", "Keyboard", "StatusBar"}
 
 
-def flatten(node: dict[str, Any], out: list[Element], app: list[str]) -> None:
+def flatten(node: dict[str, Any], out: list[Element], app: list[str], size: tuple[int, int] = (0, 0)) -> None:
     kind = node.get("type", "")
     if kind == "Application" and not app:
         app.append(node.get("rawIdentifier") or node.get("name") or node.get("label") or "")
@@ -34,7 +34,10 @@ def flatten(node: dict[str, Any], out: list[Element], app: list[str]) -> None:
     value = node.get("value") or ""
     rect = node.get("rect") or {}
     r = (int(rect.get("x", 0)), int(rect.get("y", 0)), int(rect.get("width", 0)), int(rect.get("height", 0)))
-    keep = visible and r[2] > 0 and r[3] > 0 and kind not in SKIP and (kind in ACTIONABLE or label or value)
+    # WDA's own "visible" check is slow, so we skip it in the query and keep elements whose center is on screen.
+    cx, cy = r[0] + r[2] // 2, r[1] + r[3] // 2
+    on_screen = not size[0] or (0 <= cx < size[0] and 0 <= cy < size[1])
+    keep = visible and on_screen and r[2] > 0 and r[3] > 0 and kind not in SKIP and (kind in ACTIONABLE or label or value)
     if keep:
         enabled = node.get("isEnabled", node.get("enabled", "1")) not in ("0", False, 0)
         out.append(Element(
@@ -43,13 +46,13 @@ def flatten(node: dict[str, Any], out: list[Element], app: list[str]) -> None:
             actions=ACTIONABLE.get(kind, ["tap"]),
         ))
     for child in node.get("children") or []:
-        flatten(child, out, app)
+        flatten(child, out, app, size)
 
 
 def screen_from_source(source: dict[str, Any], width: int, height: int) -> Screen:
     elements: list[Element] = []
     app: list[str] = []
-    flatten(source, elements, app)
+    flatten(source, elements, app, (width, height))
     return Screen(platform="ios", app=app[0] if app else "", width=width, height=height, elements=elements)
 
 
@@ -59,6 +62,7 @@ class WDA:
         self.session: str | None = None
         self.size = (0, 0)
         self.last: dict[str, Screen] = {}  # recent snapshots, so a command can name the screen it planned on
+        self._inflight: asyncio.Task[Screen] | None = None  # WDA serves one tree read at a time: share it
 
     async def _call(self, method: str, path: str, body: dict | None = None) -> Any:
         r = await self.http.request(method, path, json=body)
@@ -78,7 +82,14 @@ class WDA:
         return f"/session/{self.session}{path}"
 
     async def observe(self) -> Screen:
-        source = await self._call("GET", "/source?format=json")
+        """Read the screen. Calls that arrive while a read is running share that read, so the bridge's
+        background poll and the worker's RPC do not queue behind each other on WDA."""
+        if self._inflight is None or self._inflight.done():
+            self._inflight = asyncio.ensure_future(self._read())
+        return await asyncio.shield(self._inflight)
+
+    async def _read(self) -> Screen:
+        source = await self._call("GET", "/source?format=json&excluded_attributes=visible,accessible")
         screen = screen_from_source(source, *self.size)
         self.last[screen.snapshot_id] = screen
         if len(self.last) > 5:
