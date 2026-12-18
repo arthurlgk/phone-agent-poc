@@ -39,6 +39,9 @@ How the iPhone works:
   use it to see what those items show. You can ask for a picture with look_at_screen(picture=true).
 - Say that something is open or done only after a tool result shows it on the new screen.
 Rules:
+- Keep going until the task is done. After each tool result, call run_commands again at once for the next
+  step. Do not stop and wait for the user in the middle of a task. Do not say what you will do; do it.
+- Make one tool call at a time, and wait for its result. Never send two calls at once.
 - Start acting as soon as you know the first step. Do not wait for the user to finish every detail.
 - Send short batches (1 to 4 lines). Each result shows the new screen; plan the next batch from it.
 - The user can talk at any time. New words change the plan: follow the latest instruction.
@@ -95,7 +98,8 @@ class PhoneAgent(Agent):
         """
         log.info("run_commands confirmed=%s: %s", confirmed, commands.replace("\n", " ; "))
         report = await self.runner.run(commands, confirmed=confirmed)
-        text = report.for_model()
+        text = report.for_model() + (
+            "\nIf the task is not done yet, call run_commands now with the next step.")
         if report.screen and needs_picture(report.screen):
             text += await self._send_picture()
         log.info("run_commands -> %s", text.replace("\n", " | ")[:600])

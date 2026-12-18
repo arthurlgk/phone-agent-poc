@@ -39,6 +39,9 @@ APP_IDS = {
     "uber": "com.ubercab.UberClient", "whatsapp": "net.whatsapp.WhatsApp", "airbnb": "com.airbnb.app",
 }
 
+# Apps that "open" restarts, so they show their top screen and not the page the user left them on.
+FRESH_START = {"com.apple.Preferences"}
+
 # A row (Cell) or control that has its own label speaks for its children: their text is already in its label.
 OWNERS = {"Button", "Cell", "Link", "Switch", "Tab", "Icon", "MenuItem", "TextField", "SecureTextField",
           "SearchField", "TextView"}
@@ -202,7 +205,9 @@ class WDA:
                 await self._call("POST", self._s("/wda/tap"), {"x": x, "y": y})
                 if cmd.op == "type":
                     await asyncio.sleep(0.3)
-                    await self._call("POST", self._s("/wda/keys"), {"value": list(cmd.text or "")})
+                    # type replaces the field's text (it used to append: "General" + "Wi-Fi" = "GeneralWi-Fi").
+                    old = el.value if el.value and el.value not in (el.hint, el.label) else ""
+                    await self._call("POST", self._s("/wda/keys"), {"value": ["\b"] * len(old) + list(cmd.text or "")})
             elif cmd.op == "swipe":
                 w, h = self.size
                 cx, cy = w // 2, h // 2
@@ -219,7 +224,10 @@ class WDA:
                 await self._call("POST", "/wda/homescreen")
             elif cmd.op == "open":
                 app = cmd.app or ""
-                await self._call("POST", self._s("/wda/apps/launch"), {"bundleId": APP_IDS.get(app.lower(), app)})
+                bundle = APP_IDS.get(app.lower(), app)
+                if bundle in FRESH_START:  # Settings reopens on the last deep page; start it at its top screen
+                    await self._call("POST", self._s("/wda/apps/terminate"), {"bundleId": bundle})
+                await self._call("POST", self._s("/wda/apps/launch"), {"bundleId": bundle})
             else:
                 return ActResult(False, "unsupported", cmd.op)
         except RuntimeError as exc:

@@ -58,7 +58,9 @@ class Runner:
         async with self._lock:
             self._cancel.clear()
             report = RunReport()
-            planned = self.screen or await self.observe()
+            # Only tap and type need a screen to plan on. "open Settings" must not wait for a screen read
+            # first (a home screen read can take 6 s).
+            planned = self.screen
             lines = [l for l in text.splitlines() if l.strip()]
             for i, line in enumerate(lines):
                 if self._cancel.is_set():
@@ -73,6 +75,8 @@ class Runner:
                     await asyncio.sleep((cmd.ms or 0) / 1000)
                     report.done.append(str(cmd))
                     continue
+                if cmd.op in ("tap", "type") and planned is None:
+                    planned = await self.observe()
                 if cmd.op == "tap" and not confirmed:
                     el = planned.by_id(cmd.target) if cmd.target is not None else None
                     if el and RISKY.search(f"{el.label} {el.value}"):
@@ -81,7 +85,7 @@ class Runner:
                             "call again with confirmed=true only after a clear yes"
                         )
                         break
-                result = await self.device.act(planned.snapshot_id, cmd)
+                result = await self.device.act(planned.snapshot_id if planned else "", cmd)
                 if not result.ok:
                     report.stopped = f"{cmd}: {result.error} ({result.detail or ''})"
                     break
@@ -89,5 +93,7 @@ class Runner:
                 # The next line plans on the screen that this command produced.
                 if i < len(lines) - 1 and cmd.op != "type":
                     planned = await self.observe()
+                elif cmd.op not in ("tap", "type"):
+                    planned = None  # the screen changed; read it again only if a later line needs it
             report.screen = await self.observe()
             return report
