@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -44,6 +45,8 @@ class Runner:
         self.screen: Screen | None = None
         self._cancel = asyncio.Event()
         self._lock = asyncio.Lock()
+        # The realtime model sometimes sends the same call twice at once. Running it twice taps twice.
+        self._recent: dict[tuple[str, bool], tuple[float, asyncio.Future[RunReport]]] = {}
 
     def cancel(self, reason: str = "user spoke") -> None:
         """Barge-in or user touch: drop every queued command. The command in flight finishes."""
@@ -55,6 +58,22 @@ class Runner:
         return self.screen
 
     async def run(self, text: str, confirmed: bool = False) -> RunReport:
+        """Run command lines. An identical call that arrives while the first runs, or up to 1 s after it,
+        gets the first call's report instead of running again. Scrolls and back may repeat on purpose,
+        so for them only the in-flight case counts."""
+        key = (text.strip(), confirmed)
+        now = time.monotonic()
+        prev = self._recent.get(key)
+        repeatable = bool(re.search(r"^\s*(swipe|back|wait)\b", text, re.M))
+        if prev and (not prev[1].done() or (not repeatable and now - prev[0] < 1.0)):
+            return await asyncio.shield(prev[1])
+        fut: asyncio.Future[RunReport] = asyncio.ensure_future(self._run(text, confirmed))
+        self._recent = {k: v for k, v in self._recent.items() if now - v[0] < 10} | {key: (now, fut)}
+        report = await asyncio.shield(fut)
+        self._recent[key] = (time.monotonic(), fut)  # the 1 s window counts from the end
+        return report
+
+    async def _run(self, text: str, confirmed: bool = False) -> RunReport:
         async with self._lock:
             self._cancel.clear()
             report = RunReport()

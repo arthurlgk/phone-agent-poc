@@ -44,3 +44,11 @@ async def test_bad_line_stops_run():
     r = Runner(FakePhone())
     rep = await r.run("tap 2\nfly away")
     assert "unknown command" in rep.stopped
+
+
+async def test_duplicate_call_runs_once():
+    phone = FakePhone()
+    r = Runner(phone)
+    await r.observe()
+    a, b = await asyncio.gather(r.run("tap 2"), r.run("tap 2"))
+    assert phone.log == ["tap Search"] and a is b

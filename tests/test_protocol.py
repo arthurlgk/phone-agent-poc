@@ -38,3 +38,10 @@ def test_needs_picture_when_items_have_no_name():
     blank = [Element(10 + i, "Button") for i in range(1, 5)]
     assert needs_picture(Screen("ios", "app", 390, 844, named + blank))
     assert needs_picture(Screen("ios", "app", 390, 844, named[:1]))  # almost nothing readable
+
+
+def test_parse_swipe_on_element_and_open_with_space():
+    from phone_agent.protocol import parse_line
+    c = parse_line("swipe left #10")
+    assert (c.op, c.direction, c.target) == ("swipe", "left", 10)
+    assert parse_line("open App Store").app == "App Store"

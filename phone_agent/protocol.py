@@ -138,7 +138,7 @@ class CommandError(ValueError):
 
 def parse_line(line: str) -> Command:
     """Parse one command line. Grammar:
-    tap #N | type #N "text" | swipe up|down|left|right | back | home | open <app id> | wait <ms>
+    tap #N | type #N "text" | swipe up|down|left|right [#N] | back | home | open <app> | wait <ms>
     """
     try:
         words = shlex.split(line.strip())
@@ -155,10 +155,12 @@ def parse_line(line: str) -> Command:
             return Command("type", target=target(args[0]), text=" ".join(args[1:]))
         if op == "swipe" and len(args) == 1 and args[0].lower() in DIRECTIONS:
             return Command("swipe", direction=args[0].lower())
+        if op == "swipe" and len(args) == 2 and args[0].lower() in DIRECTIONS:  # swipe on one row (e.g. delete)
+            return Command("swipe", direction=args[0].lower(), target=target(args[1]))
         if op in ("back", "home") and not args:
             return Command(op)
-        if op == "open" and len(args) == 1:
-            return Command("open", app=args[0])
+        if op == "open" and args:  # "open App Store" has a space
+            return Command("open", app=" ".join(args))
         if op == "wait" and len(args) == 1:
             return Command("wait", ms=min(int(args[0]), 5000))
     except ValueError as exc:

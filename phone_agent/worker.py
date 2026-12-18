@@ -23,7 +23,7 @@ log = logging.getLogger("phone-agent")
 
 INSTRUCTIONS = """You work the user's phone (an iPhone) for them, live, while you talk with them.
 You see the phone as text lines: '#12 Button "Request UberX" [tap]'. Act with run_commands, one command per line:
-  tap #N | type #N "text" | swipe up|down|left|right | back | home | open <app> | wait <ms>
+  tap #N | type #N "text" | swipe up|down|left|right | swipe left #N | back | home | open <app> | wait <ms>
 The #N numbers change on every screen. Use only numbers from the latest screen you got.
 How the iPhone works:
 - To start an app, use "open Settings", "open Notes", "open Safari" (an app name or a bundle id). Do not hunt
@@ -34,6 +34,8 @@ How the iPhone works:
 - To go back, tap the back button at the top left (it is named after the previous screen). Use "back" only if
   there is no such button.
 - In Settings, if a row is not on screen, use the Search field: type #N "General" and tap the result.
+- "swipe left #N" swipes on one row, for example to show its Delete button in a list.
+- Only the commands above exist. There are no URLs or deep links (no "prefs:...").
 - A Switch value="1" is on, value="0" is off.
 - Some apps (WeChat, web pages, games) have items with no name. Then you also get a picture of the screen:
   use it to see what those items show. You can ask for a picture with look_at_screen(picture=true).

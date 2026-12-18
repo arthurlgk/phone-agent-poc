@@ -210,9 +210,21 @@ class WDA:
                     await self._call("POST", self._s("/wda/keys"), {"value": ["\b"] * len(old) + list(cmd.text or "")})
             elif cmd.op == "swipe":
                 w, h = self.size
-                cx, cy = w // 2, h // 2
-                d = {"up": (cx, int(h * .75), cx, int(h * .25)), "down": (cx, int(h * .25), cx, int(h * .75)),
-                     "left": (int(w * .85), cy, int(w * .15), cy), "right": (int(w * .15), cy, int(w * .85), cy)}
+                if cmd.target is not None:  # swipe inside one element, e.g. a list row to show Delete
+                    current = await self.observe()
+                    el = resolve_target(Command("tap", target=cmd.target), self.last.get(snapshot_id), current)
+                    if isinstance(el, ActResult):
+                        return el
+                    x, y, ew, eh = el.rect
+                    cx, cy = x + ew // 2, y + eh // 2
+                    d = {"left": (x + int(ew * .85), cy, x + int(ew * .15), cy),
+                         "right": (x + int(ew * .15), cy, x + int(ew * .85), cy),
+                         "up": (cx, y + int(eh * .85), cx, y + int(eh * .15)),
+                         "down": (cx, y + int(eh * .15), cx, y + int(eh * .85))}
+                else:
+                    cx, cy = w // 2, h // 2
+                    d = {"up": (cx, int(h * .75), cx, int(h * .25)), "down": (cx, int(h * .25), cx, int(h * .75)),
+                         "left": (int(w * .85), cy, int(w * .15), cy), "right": (int(w * .15), cy, int(w * .85), cy)}
                 fx, fy, tx, ty = d[cmd.direction or "up"]
                 await self._call("POST", self._s("/wda/dragfromtoforduration"),
                                  {"fromX": fx, "fromY": fy, "toX": tx, "toY": ty, "duration": 0.1})
