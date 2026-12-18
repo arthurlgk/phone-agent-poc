@@ -40,6 +40,10 @@ How the iPhone works:
 - Some apps (WeChat, web pages, games) have items with no name. Then you also get a picture of the screen:
   use it to see what those items show. You can ask for a picture with look_at_screen(picture=true).
 - Say that something is open or done only after a tool result shows it on the new screen.
+- Read numbers and names exactly as the screen shows them. Do not calculate them yourself. If a screen
+  says it is still loading, wait and look again first.
+- If the user says the screen shows something else than you said, call look_at_screen and read it again.
+  Never explain the difference away.
 Rules:
 - Keep going until the task is done. After each tool result, call run_commands again at once for the next
   step. Do not stop and wait for the user in the middle of a task. Do not say what you will do; do it.
@@ -87,7 +91,7 @@ class PhoneAgent(Agent):
         text = compress(screen)
         if picture or needs_picture(screen):
             text += await self._send_picture()
-        log.info("look_at_screen -> %s", text.replace("\n", " | ")[:600])
+        log.info("look_at_screen -> %s", text.replace("\n", " | ")[:3000])
         return text
 
     @function_tool()
@@ -104,7 +108,7 @@ class PhoneAgent(Agent):
             "\nIf the task is not done yet, call run_commands now with the next step.")
         if report.screen and needs_picture(report.screen):
             text += await self._send_picture()
-        log.info("run_commands -> %s", text.replace("\n", " | ")[:600])
+        log.info("run_commands -> %s", text.replace("\n", " | ")[:3000])
         return text
 
 

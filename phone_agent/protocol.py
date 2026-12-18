@@ -25,6 +25,16 @@ RPC_SCREENSHOT = "device.screenshot"  # the device answers by streaming a JPEG t
 SCREENSHOT_TOPIC = "device.screenshot"
 
 
+LOADING_WORDS = re.compile(r"^(loading|sizing|calculating|updating|searching)\b", re.I)
+
+
+def is_loading(screen: "Screen") -> bool:
+    """A spinner or a 'Sizing…' / 'Loading…' label: values on this screen are not final yet
+    (iPhone Storage showed Available 70.2 GB while sizing, then 70.78 GB)."""
+    return any(e.type in ("ActivityIndicator", "ProgressIndicator") or LOADING_WORDS.match(e.label)
+               for e in screen.elements)
+
+
 def needs_picture(screen: "Screen") -> bool:
     """True when the element list alone does not say what is on screen: many items have no name
     (WeChat article cards, chat bubbles, web pages, games). Then the model also gets a screenshot."""
@@ -105,6 +115,9 @@ def compress(screen: Screen, max_elements: int = 120) -> str:
             parts.append("disabled")
         parts.append("[" + ",".join(e.actions) + "]")
         lines.append(" ".join(parts))
+    if is_loading(screen):
+        lines.append("note: this screen is still loading, so its numbers may change. "
+                     "Run 'wait 1500' and look again before you read values to the user.")
     if len(screen.elements) > max_elements:
         lines.append(f"... {len(screen.elements) - max_elements} more elements")
     return "\n".join(lines)

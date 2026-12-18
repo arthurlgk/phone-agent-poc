@@ -45,3 +45,11 @@ def test_parse_swipe_on_element_and_open_with_space():
     c = parse_line("swipe left #10")
     assert (c.op, c.direction, c.target) == ("swipe", "left", 10)
     assert parse_line("open App Store").app == "App Store"
+
+
+def test_loading_screen_gets_a_note():
+    from phone_agent.protocol import Element, Screen, compress
+    s = Screen("ios", "Settings", 402, 874, [Element(1, "StaticText", "Available", value="70.2 GB"),
+                                             Element(2, "StaticText", "Sizing")])
+    assert "still loading" in compress(s)
+    assert "still loading" not in compress(Screen("ios", "Settings", 402, 874, s.elements[:1]))
