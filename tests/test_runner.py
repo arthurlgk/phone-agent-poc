@@ -52,3 +52,13 @@ async def test_duplicate_call_runs_once():
     await r.observe()
     a, b = await asyncio.gather(r.run("tap 2"), r.run("tap 2"))
     assert phone.log == ["tap Search"] and a is b
+
+
+async def test_same_text_on_a_new_screen_runs_again():
+    phone = FakePhone()
+    r = Runner(phone)
+    await r.observe()
+    await r.run('type 1 "airport"')
+    await r.run("tap 2")   # home: Search -> rides screen
+    await r.run("tap 2")   # rides: UberXL row, a new screen, so not a duplicate
+    assert phone.log[-2:] == ["tap Search", "tap UberXL $32"]

@@ -46,7 +46,7 @@ class Runner:
         self._cancel = asyncio.Event()
         self._lock = asyncio.Lock()
         # The realtime model sometimes sends the same call twice at once. Running it twice taps twice.
-        self._recent: dict[tuple[str, bool], tuple[float, asyncio.Future[RunReport]]] = {}
+        self._recent: dict[tuple[str, bool, str], tuple[float, asyncio.Future[RunReport]]] = {}
 
     def cancel(self, reason: str = "user spoke") -> None:
         """Barge-in or user touch: drop every queued command. The command in flight finishes."""
@@ -61,7 +61,8 @@ class Runner:
         """Run command lines. An identical call that arrives while the first runs, or up to 1 s after it,
         gets the first call's report instead of running again. Scrolls and back may repeat on purpose,
         so for them only the in-flight case counts."""
-        key = (text.strip(), confirmed)
+        # Same text on another screen is a new command ("tap #7" in Settings, then "tap #7" in General).
+        key = (text.strip(), confirmed, self.screen.snapshot_id if self.screen else "")
         now = time.monotonic()
         prev = self._recent.get(key)
         repeatable = bool(re.search(r"^\s*(swipe|back|wait)\b", text, re.M))

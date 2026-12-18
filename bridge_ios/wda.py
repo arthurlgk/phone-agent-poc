@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import os
+import time
 from typing import Any
 
 import httpx
@@ -126,6 +128,10 @@ class WDA:
         self.last: dict[str, Screen] = {}  # recent snapshots, so a command can name the screen it planned on
         self._inflight: asyncio.Task[Screen] | None = None  # WDA serves one tree read at a time: share it
         self._acted = False  # an action ran since the last read: the next read must start after it and settle
+        self._acted_op = ""  # the last action's op: a scroll keeps moving after the finger lifts
+        self._before = ""  # snapshot id before the last action, to see if the screen changed yet
+        self._fresh: tuple[str, float] | None = None  # (snapshot id, time) of the newest read
+        self.settle_s = int(os.environ.get("WDA_SETTLE_MS", "350")) / 1000
 
     async def _call(self, method: str, path: str, body: dict | None = None) -> Any:
         r = await self.http.request(method, path, json=body)
@@ -156,12 +162,18 @@ class WDA:
         return await asyncio.shield(self._inflight)
 
     async def _settled_read(self, tries: int = 3) -> Screen:
-        """After an action the screen animates. Read until two reads agree (at most `tries` reads)."""
+        """After an action the screen animates (a push takes about 0.35 s). Wait that long, then read once.
+        Read again only if the screen has not changed yet (the app was slow), or after a scroll, which keeps
+        gliding: then read until two reads agree. Each read costs 0.3 to 1 s, so fewer reads = faster steps."""
+        await asyncio.sleep(self.settle_s)
         screen = await self._read()
+        scrolled = self._acted_op == "swipe"
         for _ in range(tries - 1):
+            if not scrolled and screen.snapshot_id != self._before:
+                return screen
             await asyncio.sleep(0.25)
             again = await self._read()
-            if again.snapshot_id == screen.snapshot_id:
+            if scrolled and again.snapshot_id == screen.snapshot_id:
                 return again
             screen = again
         return screen
@@ -172,7 +184,13 @@ class WDA:
         self.last[screen.snapshot_id] = screen
         if len(self.last) > 5:
             self.last.pop(next(iter(self.last)))
+        self._fresh = (screen.snapshot_id, time.monotonic())
         return screen
+
+    def _is_fresh(self, snapshot_id: str, max_age: float = 3.0) -> bool:
+        """True if snapshot_id is the newest read, nothing acted since, and it is recent."""
+        return (self._fresh is not None and self._fresh[0] == snapshot_id and not self._acted
+                and time.monotonic() - self._fresh[1] < max_age)
 
     async def screenshot_jpeg(self, quality: int = 70) -> bytes:
         """The screen as a JPEG at point size (402x874 on an iPhone 16 Pro), about 50-100 KB."""
@@ -187,17 +205,20 @@ class WDA:
         return out.getvalue()
 
     async def act(self, snapshot_id: str, cmd: Command) -> ActResult:
+        self._before = self._fresh[0] if self._fresh else ""
         result = await self._act(snapshot_id, cmd)
         if not result.ok and result.error == "device_error" and "session" in (result.detail or "").lower():
             await self._new_session()  # another client (or a WDA restart) replaced our session: retry once
             result = await self._act(snapshot_id, cmd)
-        self._acted, self._inflight = True, None
+        self._acted, self._acted_op, self._inflight = True, cmd.op, None
         return result
 
     async def _act(self, snapshot_id: str, cmd: Command) -> ActResult:
         try:
             if cmd.op in ("tap", "type"):
-                current = await self.observe()
+                # The screen the command was planned on is usually the one we just read: tap it at once.
+                # Read again only if something may have moved since (saves one read, 0.3 to 1 s, per tap).
+                current = self.last[snapshot_id] if self._is_fresh(snapshot_id) else await self.observe()
                 el = resolve_target(cmd, self.last.get(snapshot_id), current)
                 if isinstance(el, ActResult):
                     return el
