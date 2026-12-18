@@ -25,6 +25,11 @@ pymobiledevice3 documents `perform_press` as working only for processes with the
 `task_for_pid-allow` entitlement, which means debuggable (development-signed) apps, not Apple
 apps or App Store apps. That matches what we saw.
 
+Retry (phone confirmed unlocked by WDA `/wda/locked` = false): the read found all 38 items,
+`perform_press` on "Wi-Fi, Fios-gqJP5, Button" had no effect, and pressing while the inspector
+focus sits on that row (`probe_press_focused.py`) had no effect either. WDA still saw the Settings
+main page both times.
+
 ## Conclusion
 
 Way 2 can **read** other apps without XCTest, but it cannot **press** in them. To tap in other
