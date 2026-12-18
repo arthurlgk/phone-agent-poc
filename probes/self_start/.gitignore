@@ -1,0 +1,6 @@
+rust/target/
+app/build/
+app/build-unsigned/
+app/SelfStart.xcodeproj/
+*.plist.pairing
+rp_*.plist
