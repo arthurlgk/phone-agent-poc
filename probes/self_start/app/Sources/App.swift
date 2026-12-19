@@ -7,6 +7,10 @@ import NetworkExtension
     init() {
         let a = CommandLine.arguments, m = Model.shared
         if let i = a.firstIndex(of: "-host"), i + 1 < a.count { m.host = a[i + 1] }
+        NETunnelProviderManager.loadAllFromPreferences { l, _ in m.say("vpn state at launch: \(l?.first?.connection.status.rawValue ?? -1) (3 = connected)") }
+        if a.contains("-autovpn") {
+            m.vpnOn { if a.contains("-probe") { m.probe() }; if a.contains("-start") { m.start() } }
+        }
         if a.contains("-autostatus") { m.checkStatus() }
         if a.contains("-autoprobe") { m.probe() }
         if a.contains("-autostart") { m.start() }
@@ -58,7 +62,7 @@ final class Model: NSObject, ObservableObject, NetServiceDelegate {
 
     /// Local-only VPN: routes just 10.7.0.1 and loops it back to this phone.
     /// The first call shows the iOS "Add VPN Configurations" prompt.
-    func vpnOn() {
+    func vpnOn(then next: (() -> Void)? = nil) {
         Task { @MainActor in
             do {
                 let all = try await NETunnelProviderManager.loadAllFromPreferences()
@@ -71,6 +75,9 @@ final class Model: NSObject, ObservableObject, NetServiceDelegate {
                 mgr.isEnabled = true
                 try await mgr.saveToPreferences()
                 try await mgr.loadFromPreferences()
+                // After an app restart iOS can report "connected" for an extension that is gone.
+                mgr.connection.stopVPNTunnel()
+                for _ in 0..<20 where mgr.connection.status != .disconnected { try await Task.sleep(nanoseconds: 250_000_000) }
                 try mgr.connection.startVPNTunnel()
                 for _ in 0..<30 {
                     if mgr.connection.status == .connected { break }
@@ -79,6 +86,7 @@ final class Model: NSObject, ObservableObject, NetServiceDelegate {
                 vpn = mgr.connection.status == .connected ? "on" : "status \(mgr.connection.status.rawValue)"
             } catch { vpn = "error: \(error.localizedDescription)" }
             say("local vpn: \(vpn)")
+            if vpn == "on" { next?() }
         }
     }
 

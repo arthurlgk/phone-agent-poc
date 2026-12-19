@@ -1,7 +1,8 @@
 # iPhone runner test, part 2: start the runner from the phone
 
 Goal: an app on the iPhone starts the installed WebDriverAgent runner with no Mac at run time.
-Status: in progress. The app has NOT started the runner yet.
+Status: WORKS after a one-time USB pairing. The app starts the runner with no starter process on the Mac.
+Open: phone lock, phone restart (disk image), long background runs.
 
 ## Parts
 - `vendor/idevice`: jkcoxson/idevice 49e9584 (0.1.68, MIT), patched with `run_over_rsd` in `xctest/mod.rs`.
@@ -15,6 +16,21 @@ Status: in progress. The app has NOT started the runner yet.
 | Pair once over USB (`idevice-tools rppairing pair`) | Works. The file is copied into the app |
 | Mac CLI over Wi-Fi with that file | Works: verify + tunnel in 457 ms, 1 disk image mounted |
 | App to 127.0.0.1:49152 and to its own Wi-Fi address | Fails: "device socket io failed". Likely cause: the phone refuses peers that are itself. Not proven |
-| App through the local VPN (10.7.0.1) | Not tested. Builds unsigned; signing needs a Network Extensions profile |
+| App through its own local VPN (10.7.0.1) | Works: pair-verify 32 ms, tunnel + RSD 159 ms, 1 disk image mounted |
+| App starts the runner | Works: runner ready about 1 s after connect. `/status` ready from inside the app and from the Mac over Wi-Fi |
+| Self Start in the background (silent audio) | Runner kept working while the benchmark ran in Settings |
+| Tap step median (`scripts/bench_steps.py`, 3 rounds) | 1637 ms. Part 1, other day: pymobiledevice3 1609 ms, xcodebuild 1568 ms |
+
+## How the VPN works
+`app/Tunnel` routes only 10.7.0.1 and returns each packet with source and destination swapped. The
+phone then accepts the app as an outside peer (10.7.0.2 -> 10.7.0.1). Direct connections fail.
+
+## Things to know
+- `devicectl ... launch --terminate-existing` also stops the VPN extension, but iOS can still report
+  "connected" for a moment. `vpnOn` therefore always stops the VPN and starts it again.
+- The test launches the app from the Mac with `-autovpn -start`. This replaces the taps only. The
+  buttons "Turn on local VPN" and "Start runner" run the same code.
+- iOS allows one active VPN. Signing needs the Network Extensions capability (paid team).
+- The runner start can make iOS ask for the passcode (UI automation).
 
 The pairing file is a secret. It is not in git.

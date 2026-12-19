@@ -43,6 +43,7 @@ pub async fn open_tunnel(rpf_path: &str, addr: SocketAddr, log: &Log)
     let t = std::time::Instant::now();
     let stream = tokio::net::TcpStream::connect(addr).await
         .map_err(|e| IdeviceError::InternalError(format!("connect {addr}: {e}")))?;
+    log.say(&format!("tcp connected to {addr} from {:?} ({} ms)", stream.local_addr().ok(), t.elapsed().as_millis()));
     let mut rpc = RemotePairingClient::new(RpPairingSocket::new(stream), "selfstart");
     rpc.connect(&mut rpf, async || String::new()).await?;
     log.say(&format!("pair-verify ok ({} ms)", t.elapsed().as_millis()));
@@ -103,7 +104,7 @@ pub extern "C" fn selfstart_run(rpf_path: *const c_char, addr: *const c_char, bu
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
     match rt.block_on(start_runner(&p, a, &b, &log)) {
         Ok(()) => 0,
-        Err(e) => { log.say(&format!("error: {e}")); 1 }
+        Err(e) => { log.say(&format!("error: {e:?}")); 1 }
     }
 }
 
@@ -120,7 +121,7 @@ pub extern "C" fn selfstart_probe(rpf_path: *const c_char, addr: *const c_char, 
         check_ddi(&mut h, &mut hs, &log).await
     }) {
         Ok(_) => 0,
-        Err(e) => { log.say(&format!("error: {e}")); 1 }
+        Err(e) => { log.say(&format!("error: {e:?}")); 1 }
     }
 }
 
@@ -173,5 +174,5 @@ pub extern "C" fn selfstart_pair_accept(out_path: *const c_char, log: Option<Log
         pf.write_to_file(&out).await?;
         Ok(format!("paired with {} ({})", dev.name, dev.model))
     });
-    match r { Ok(m) => { log.say(&m); 0 } Err(e) => { log.say(&format!("pairing error: {e}")); 1 } }
+    match r { Ok(m) => { log.say(&m); 0 } Err(e) => { log.say(&format!("pairing error: {e:?}")); 1 } }
 }
