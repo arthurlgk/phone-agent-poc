@@ -3,6 +3,8 @@
 Extra trees to compare: SOURCES="a.json:b.json" (files with the "value" of WDA's /source?format=json)."""
 
 import asyncio
+import base64
+import io
 import json
 import os
 import pathlib
@@ -12,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
 import pytest
+from PIL import Image
 
 from bridge_ios.wda import WDA, screen_from_source
 from phone_agent.protocol import Command, Screen
@@ -36,6 +39,9 @@ TREE = node("Application", "Settings", 0, 0, W, H, rawIdentifier="com.apple.Pref
     node("ActivityIndicator", "", y=300, w=20, h=20), node("ActivityIndicator", "In progress", y=330, value="1"),
     node("Button", "Hidden", y=350, isVisible="0"), node("Button", "", y=380), node("Button", "Left", x=-500, y=-41, w=33, h=33),
     node("Link", "a/b", y=400, name="n", value=3), node("Other", "skip me", y=420), node("Cell", "Far down", y=2000)])
+_png = io.BytesIO()
+Image.new("RGB", (W * 3, H * 3), "teal").save(_png, "PNG")
+PNG = base64.b64encode(_png.getvalue()).decode()
 KEYS = node("Application", "", 0, 0, W, H, children=[node("Key", c, 10 * i, 700, 9, 40) for i, c in enumerate("qwertyui")])
 
 
@@ -76,7 +82,7 @@ class FakeRunner(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self._send({"width": W, "height": H} if self.path.endswith("/window/size") else
-                   {"ready": True} if self.path == "/status" else TREE)
+                   {"ready": True} if self.path == "/status" else PNG if self.path == "/screenshot" else TREE)
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"null")

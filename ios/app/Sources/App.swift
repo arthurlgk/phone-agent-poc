@@ -1,170 +1,111 @@
 import SwiftUI
-import AVFoundation
-import Network
-import NetworkExtension
 
 @main struct SelfStartApp: App {
     init() {
-        let a = CommandLine.arguments, m = Model.shared
-        if let i = a.firstIndex(of: "-host"), i + 1 < a.count { m.host = a[i + 1] }
-        NETunnelProviderManager.loadAllFromPreferences { l, _ in m.say("vpn state at launch: \(l?.first?.connection.status.rawValue ?? -1) (3 = connected)") }
-        if a.contains("-autovpn") {
-            m.vpnOn { if a.contains("-probe") { m.probe() }; if a.contains("-start") { m.start() } }
-        }
-        if a.contains("-autostatus") { m.checkStatus() }
-        if a.contains("-autoprobe") { m.probe() }
-        if a.contains("-autostart") { m.start() }
+        _ = SignIn.load() // moves setup.json to the Keychain
+        if CommandLine.arguments.contains("-talk") { VoiceSession.shared.talk() } // same as the Talk button
     }
-    var body: some Scene { WindowGroup { ContentView() } }
+    var body: some Scene { WindowGroup { TalkView() } }
 }
 
-final class Model: NSObject, ObservableObject, NetServiceDelegate {
-    static let shared = Model()
-    @Published var lines: [String] = []
-    @Published var code = ""
-    @Published var status = "unknown"
-    @Published var paired = FileManager.default.fileExists(atPath: Model.rpf)
-    @Published var host = "10.7.0.1:49152"
-    @Published var vpn = "off"
-    var svc: NetService?
-    var player: AVAudioPlayer?
-    static var rpf: String { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("rp_pairing.plist").path }
-    let bundle = "ai.luka.gekai.WebDriverAgentRunner.xctrunner"
-
-    func say(_ s: String) {
-        let t = Date().formatted(date: .omitted, time: .standard)
-        DispatchQueue.main.async {
-            if s.hasPrefix("CODE: ") { self.code = String(s.dropFirst(6)) }
-            if s.hasPrefix("paired with") { self.paired = true; self.code = ""; self.svc?.stop() }
-            self.lines.append("\(t) \(s)")
-            if self.lines.count > 200 { self.lines.removeFirst() }
-        }
-        let line = "\(t) \(s)\n"
-        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("log.txt")
-        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() } else { try? Data(line.utf8).write(to: url) }
+private extension Color {
+    static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(UIColor { t in
+            let h = t.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat(h >> 16 & 255) / 255, green: CGFloat(h >> 8 & 255) / 255, blue: CGFloat(h & 255) / 255, alpha: 1)
+        })
     }
-
-    func pair(pinless: Bool) {
-        keepAlive()
-        let json = String(cString: selfstart_pair_prepare("Phone Agent (this iPhone)", pinless ? 1 : 0))
-        guard let d = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
-              let port = d["port"] as? Int, let id = d["identifier"] as? String, let txt = d["txt"] as? [String: String] else { say("bad prepare json"); return }
-        let s = NetService(domain: "local.", type: "_remotepairing-pairable-host._tcp.", name: String(id.prefix(30)), port: Int32(port))
-        s.setTXTRecord(NetService.data(fromTXTRecord: txt.mapValues { Data($0.utf8) }))
-        s.delegate = self
-        s.publish()
-        svc = s
-        say("advertising on port \(port). Now open Settings > Developer > Paired Macs.")
-        DispatchQueue.global().async { _ = selfstart_pair_accept(Model.rpf, { p in Model.shared.say(String(cString: p!)) }) }
-    }
-    func netServiceDidPublish(_ sender: NetService) { say("bonjour published: \(sender.name)") }
-    func netService(_ sender: NetService, didNotPublish e: [String: NSNumber]) { say("bonjour publish failed: \(e)") }
-
-    /// Local-only VPN: routes just 10.7.0.1 and loops it back to this phone.
-    /// The first call shows the iOS "Add VPN Configurations" prompt.
-    func vpnOn(then next: (() -> Void)? = nil) {
-        Task { @MainActor in
-            do {
-                let all = try await NETunnelProviderManager.loadAllFromPreferences()
-                let mgr = all.first ?? NETunnelProviderManager()
-                let proto = NETunnelProviderProtocol()
-                proto.providerBundleIdentifier = "ai.luka.gekai.SelfStart.Tunnel"
-                proto.serverAddress = "This iPhone only"
-                mgr.protocolConfiguration = proto
-                mgr.localizedDescription = "Self Start (local only)"
-                mgr.isEnabled = true
-                try await mgr.saveToPreferences()
-                try await mgr.loadFromPreferences()
-                // After an app restart iOS can report "connected" for an extension that is gone.
-                mgr.connection.stopVPNTunnel()
-                for _ in 0..<20 where mgr.connection.status != .disconnected { try await Task.sleep(nanoseconds: 250_000_000) }
-                try mgr.connection.startVPNTunnel()
-                for _ in 0..<30 {
-                    if mgr.connection.status == .connected { break }
-                    try await Task.sleep(nanoseconds: 500_000_000)
-                }
-                vpn = mgr.connection.status == .connected ? "on" : "status \(mgr.connection.status.rawValue)"
-            } catch { vpn = "error: \(error.localizedDescription)" }
-            say("local vpn: \(vpn)")
-            if vpn == "on" { next?() }
-        }
-    }
-
-    func probe() {
-        let h = host
-        DispatchQueue.global().async { _ = selfstart_probe(Model.rpf, h, { p in Model.shared.say(String(cString: p!)) }) }
-    }
-    func start() {
-        let h = host
-        keepAlive()
-        DispatchQueue.global().async {
-            let r = selfstart_run(Model.rpf, h, self.bundle, { p in Model.shared.say(String(cString: p!)) })
-            self.say("runner session ended (\(r))")
-        }
-    }
-    func keepAlive() {
-        // Silent audio keeps the app (and the runner connection) alive in the background.
-        try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
-        try? AVAudioSession.sharedInstance().setActive(true)
-        let sr = 8000.0, n = Int(sr)
-        var data = Data()
-        func u32(_ v: UInt32) { var x = v.littleEndian; data.append(Data(bytes: &x, count: 4)) }
-        func u16(_ v: UInt16) { var x = v.littleEndian; data.append(Data(bytes: &x, count: 2)) }
-        data.append("RIFF".data(using: .ascii)!); u32(UInt32(36 + n * 2)); data.append("WAVEfmt ".data(using: .ascii)!)
-        u32(16); u16(1); u16(1); u32(UInt32(sr)); u32(UInt32(sr * 2)); u16(2); u16(16)
-        data.append("data".data(using: .ascii)!); u32(UInt32(n * 2)); data.append(Data(count: n * 2))
-        player = try? AVAudioPlayer(data: data); player?.numberOfLoops = -1; player?.volume = 0; player?.play()
-        say("keep-alive audio \(player?.isPlaying == true ? "on" : "failed")")
-    }
-    func checkStatus() {
-        var r = URLRequest(url: URL(string: "http://127.0.0.1:8100/status")!); r.timeoutInterval = 3
-        URLSession.shared.dataTask(with: r) { d, _, e in
-            let s = d.flatMap { String(data: $0, encoding: .utf8) }.map { $0.contains("\"ready\" : true") || $0.contains("\"ready\":true") ? "ready" : "answered" } ?? "no answer (\(e?.localizedDescription ?? "?"))"
-            DispatchQueue.main.async { self.status = s }
-            self.say("127.0.0.1:8100/status: \(s)")
-        }.resume()
-    }
-    func wifiIP() -> String? {
-        var a: UnsafeMutablePointer<ifaddrs>?; guard getifaddrs(&a) == 0 else { return nil }; defer { freeifaddrs(a) }
-        var p = a
-        while let i = p {
-            if String(cString: i.pointee.ifa_name) == "en0", i.pointee.ifa_addr.pointee.sa_family == UInt8(AF_INET) {
-                var h = [CChar](repeating: 0, count: 64)
-                getnameinfo(i.pointee.ifa_addr, socklen_t(i.pointee.ifa_addr.pointee.sa_len), &h, 64, nil, 0, NI_NUMERICHOST)
-                return String(cString: h)
-            }
-            p = i.pointee.ifa_next
-        }
-        return nil
-    }
+    static let ground = pair(0xE9F0EE, 0x10211F)
+    static let ink = pair(0x14302C, 0xE4EFEC)
+    static let quiet = pair(0x526B66, 0x93ADA7)
+    static let go = pair(0x0B6E5B, 0x2FA88E)
+    static let halt = pair(0xB3372B, 0xD95B4C)
 }
 
-struct ContentView: View {
-    @ObservedObject var m = Model.shared
+/// One screen: what the agent does now, what was said, and one large button in reach of the thumb.
+struct TalkView: View {
+    @ObservedObject var voice = VoiceSession.shared
+    @ObservedObject var control = PhoneControl.shared
+    @State private var setup = false
+
+    private var headline: String {
+        switch voice.stage {
+        case .idle: "What should your phone do?"
+        case .starting: "One moment"
+        case .failed: "Stopped"
+        case .live: voice.working ? "Working on your phone" : voice.agent == "speaking" ? "Speaking" : voice.agent == "thinking" ? "Thinking" : "Listening"
+        }
+    }
+    private var detail: String {
+        switch voice.stage {
+        case .idle: "Tap Talk, then say it. For example: “Open Settings and find Wi-Fi.”"
+        case let .starting(s), let .failed(s): s
+        case .live: "Keep talking in any app. Come back here to stop."
+        }
+    }
+    private var busy: Bool { if case .starting = voice.stage { true } else { voice.stage == .live } }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Self Start").font(.largeTitle.bold())
-            Text(m.paired ? "Paired with this iPhone" : "Not paired yet").foregroundStyle(m.paired ? .green : .orange)
-            if !m.code.isEmpty { Text("Code: \(m.code)").font(.system(size: 34, weight: .heavy, design: .rounded)) }
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Button("Pair (code)") { m.pair(pinless: false) }
-                Button("Pair (no code)") { m.pair(pinless: true) }
-            }.buttonStyle(.bordered)
-            HStack {
-                TextField("host:port", text: $m.host).textFieldStyle(.roundedBorder).font(.body.monospaced())
-                Button("Wi-Fi IP") { if let ip = m.wifiIP() { m.host = "\(ip):49152" } }
+                Button("Setup") { setup = true }
+                Spacer()
+                if control.on, !busy { Button("Turn off phone control") { Task { await control.turnOff() } } }
+            }.font(.subheadline).tint(.quiet).frame(minHeight: 44)
+            Text(headline).font(.system(.largeTitle, design: .rounded, weight: .semibold)).foregroundStyle(Color.ink)
+                .contentTransition(.opacity)
+            Text(detail).font(.body).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        ForEach(voice.lines) { l in
+                            Text(l.text).font(.title3).foregroundStyle(l.mine ? Color.quiet : .ink)
+                                .frame(maxWidth: .infinity, alignment: l.mine ? .trailing : .leading)
+                                .multilineTextAlignment(l.mine ? .trailing : .leading)
+                                .accessibilityLabel("\(l.mine ? "You" : "Agent"): \(l.text)").id(l.id)
+                        }
+                    }.padding(.vertical, 12)
+                }.onChange(of: voice.lines) { if let id = voice.lines.last?.id { proxy.scrollTo(id, anchor: .bottom) } }
             }
-            HStack {
-                Button("Probe") { m.probe() }
-                Button("Start runner") { m.start() }.buttonStyle(.borderedProminent)
-                Button("Status") { m.checkStatus() }
-            }.buttonStyle(.bordered)
-            HStack {
-                Button("Turn on local VPN") { m.vpnOn() }.buttonStyle(.borderedProminent)
-                Text("VPN: \(m.vpn)")
+            Button { busy ? voice.stop() : voice.talk() } label: {
+                Text(busy ? "Stop" : "Talk").font(.system(size: 34, weight: .semibold, design: .rounded))
+                    .frame(maxWidth: .infinity, minHeight: 132).foregroundStyle(.white)
+                    .background(busy ? Color.halt : .go, in: RoundedRectangle(cornerRadius: 44, style: .continuous))
+            }.buttonStyle(.plain)
+        }
+        .padding(.horizontal, 20).padding(.bottom, 8)
+        .background(Color.ground.ignoresSafeArea())
+        .sheet(isPresented: $setup) { SetupView() }
+    }
+}
+
+struct SetupView: View {
+    @ObservedObject var control = PhoneControl.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var url = ""
+    @State private var code = ""
+    @State private var saved = SignIn.load() != nil
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("This iPhone") {
+                    LabeledContent("Pairing", value: control.isPaired ? "Done" : "Connect to your Mac once")
+                    LabeledContent("Phone control", value: control.on ? "On" : "Off")
+                    LabeledContent("Access code", value: saved ? "Saved" : "Missing")
+                }
+                Section("Change the access code") {
+                    TextField("Service address (https://…)", text: $url).keyboardType(.URL)
+                    SecureField("Access code", text: $code)
+                    Button("Save") { saved = SignIn(url: url, code: code).save(); url = ""; code = "" }
+                        .disabled(!url.hasPrefix("https://") || code.isEmpty)
+                }.textInputAutocapitalization(.never).autocorrectionDisabled()
+                Section("Log") {
+                    Text(control.lines.suffix(40).joined(separator: "\n")).font(.caption.monospaced()).textSelection(.enabled)
+                }
             }
-            Text("Runner: \(m.status)")
-            ScrollView { Text(m.lines.joined(separator: "\n")).font(.caption.monospaced()).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
-        }.padding()
+            .navigationTitle("Setup").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+        }
     }
 }
