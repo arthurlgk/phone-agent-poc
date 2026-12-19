@@ -1,0 +1,21 @@
+[package]
+name = "selfstart"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+idevice = { path = "../vendor/idevice", default-features = false, features = ["ring", "remote_pairing", "rsd", "xctest", "installation_proxy", "mobile_image_mounter", "tunnel_tcp_stack", "dvt"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "time", "sync"] }
+plist = "1.8"
+mdns-sd = { version = "0.19", optional = true }
+
+[features]
+mac = ["dep:mdns-sd"]
+
+[[bin]]
+name = "selfstart"
+required-features = ["mac"]
