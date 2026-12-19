@@ -25,6 +25,7 @@ ACTIONABLE = {
     "TextField": ["tap", "type"], "SecureTextField": ["tap", "type"], "SearchField": ["tap", "type"],
     "TextView": ["tap", "type"], "Key": ["tap"],
 }
+SPINNERS = {"ActivityIndicator"}  # kept without a label too: it says that the page still loads
 SKIP = {"Application", "Window", "Other", "Group", "ScrollView", "Table", "CollectionView", "NavigationBar",
         "TabBar", "Toolbar", "Keyboard", "StatusBar"}
 
@@ -75,7 +76,7 @@ def flatten(node: dict[str, Any], out: list[Element], app: list[str], size: tupl
     # WDA's own "visible" check is slow, so we skip it in the query and keep elements whose center is on screen.
     cx, cy = r[0] + r[2] // 2, r[1] + r[3] // 2
     on_screen = not size[0] or (0 <= cx < size[0] and 0 <= cy < size[1])
-    keep = visible and r[2] > 0 and r[3] > 0 and kind not in SKIP and (kind in ACTIONABLE or label or value)
+    keep = visible and r[2] > 0 and r[3] > 0 and kind not in SKIP and (kind in ACTIONABLE or kind in SPINNERS or label or value)
     if keep and kind == "Image" and _decorative_image(label):
         keep = False
     if keep and kind == "Cell" and not label:
@@ -95,7 +96,7 @@ def flatten(node: dict[str, Any], out: list[Element], app: list[str], size: tupl
         out.append(Element(
             id=len(out) + 1, type=kind, label=label, value=str(value) if value != label else "",
             hint=str(node.get("placeholderValue") or ""), rect=r, enabled=enabled,
-            actions=ACTIONABLE.get(kind, ["tap"]),
+            actions=[] if kind in SPINNERS else ACTIONABLE.get(kind, ["tap"]),
         ))
         if kind in OWNERS and label:
             child_owner = label

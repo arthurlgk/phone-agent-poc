@@ -94,7 +94,7 @@ class PhoneAgent(Agent):
         Args:
             picture: True to also get a screenshot, when the text does not say what is on screen.
         """
-        screen = await self.runner.observe()
+        screen = await self.runner.observe_loaded()
         text = compress(screen)
         if picture or needs_picture(screen):
             text += await self._send_picture()
@@ -126,7 +126,10 @@ server = AgentServer(num_idle_processes=1)
 @server.rtc_session(agent_name=os.environ.get("AGENT_NAME", "phone-agent"))
 async def entrypoint(ctx: JobContext) -> None:
     await ctx.connect()
-    identity = os.environ.get("PHONE_IDENTITY", "phone")
+    # The phone app is one participant: it sends the voice and works the screen. Its token names it in the job
+    # metadata. With the Mac bridge there are two participants, and the names come from the environment.
+    who = json.loads(ctx.job.metadata or "{}")
+    identity = who.get("phone") or os.environ.get("PHONE_IDENTITY", "phone")
     device = LiveKitDevice(ctx.room, identity)
     runner = Runner(device)
 
@@ -161,7 +164,7 @@ async def entrypoint(ctx: JobContext) -> None:
             runner.cancel("user touched the screen")
 
     # Link voice to the user, never to the phone bridge (it joins first, and RoomIO links the first participant).
-    user = os.environ.get("USER_IDENTITY", "me")
+    user = who.get("user") or os.environ.get("USER_IDENTITY", "me")
     await session.start(agent=PhoneAgent(runner, device), room=ctx.room,
                         room_options=room_io.RoomOptions(participant_identity=user))
     await session.generate_reply(instructions="Greet the user in five words and ask what to do on the phone.")

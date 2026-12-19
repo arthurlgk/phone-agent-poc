@@ -5,6 +5,7 @@ requires-python = ">=3.11"
 dependencies = [
     "livekit-agents[google]==1.9.3",
     "livekit-api",
+    "aiohttp",
     "httpx",
     "pillow>=13.0.0",
 ]

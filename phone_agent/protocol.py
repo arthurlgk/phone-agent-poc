@@ -25,14 +25,26 @@ RPC_SCREENSHOT = "device.screenshot"  # the device answers by streaming a JPEG t
 SCREENSHOT_TOPIC = "device.screenshot"
 
 
-LOADING_WORDS = re.compile(r"^(loading|sizing|calculating|updating|searching)\b", re.I)
+# At the start of a label, or of one part of it: an iPhone Storage row can read "iPhone, Sizing…".
+LOADING_WORDS = re.compile(r"(?:^|[,\n]\s*)(loading|sizing|calculating|updating|searching)\b", re.I)
 
 
 def is_loading(screen: "Screen") -> bool:
     """A spinner or a 'Sizing…' / 'Loading…' label: values on this screen are not final yet
     (iPhone Storage showed Available 70.2 GB while sizing, then 70.78 GB)."""
-    return any(e.type in ("ActivityIndicator", "ProgressIndicator") or LOADING_WORDS.match(e.label)
+    return any(e.type == "ProgressIndicator" for e in screen.elements) or will_settle(screen)
+
+
+def will_settle(screen: "Screen") -> bool:
+    """True when waiting should help: a spinner that turns, or a loading word. A progress bar does not count:
+    it can stay on screen for ever (a music player)."""
+    return any((e.type == "ActivityIndicator" and e.value != "0" and "halted" not in e.label.lower())
+               or (e.type not in OWN_TEXT and (LOADING_WORDS.search(e.label) or LOADING_WORDS.search(e.value)))
                for e in screen.elements)
+
+
+# What the user typed, or a control's own name ("Updating" can be a title in a list): not a loading sign.
+OWN_TEXT = ("TextField", "SearchField", "SecureTextField", "TextView", "Button", "Link", "Icon", "Image")
 
 
 def needs_picture(screen: "Screen") -> bool:

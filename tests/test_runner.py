@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 
+from phone_agent.protocol import Element, Screen
 from phone_agent.runner import Runner
 from tests.fake_phone import FakePhone
 
@@ -62,3 +63,31 @@ async def test_same_text_on_a_new_screen_runs_again():
     await r.run("tap 2")   # home: Search -> rides screen
     await r.run("tap 2")   # rides: UberXL row, a new screen, so not a duplicate
     assert phone.log[-2:] == ["tap Search", "tap UberXL $32"]
+
+
+class SlowPage(FakePhone):
+    """Shows "Sizing" for the first reads, like iPhone Storage."""
+
+    def __init__(self, reads: int) -> None:
+        super().__init__()
+        self.left = reads
+
+    async def observe(self) -> Screen:
+        self.left -= 1
+        row = Element(1, "StaticText", "iPhone, Sizing…") if self.left >= 0 else Element(1, "StaticText", "185 GB used")
+        return Screen("ios", "Settings", 402, 874, [row])
+
+
+async def test_waits_until_the_page_is_loaded():
+    rep = await Runner(SlowPage(3), load_poll_s=0.01).run("home")
+    assert rep.screen.elements[0].label == "185 GB used"
+
+
+async def test_stops_waiting_after_the_limit_or_when_the_user_speaks():
+    rep = await Runner(SlowPage(10**6), load_wait_s=0.05, load_poll_s=0.01).run("home")
+    assert "still loading" in rep.for_model()
+    r = Runner(SlowPage(10**6), load_wait_s=30, load_poll_s=10)
+    task = asyncio.create_task(r.run("home"))
+    await asyncio.sleep(0.05)
+    r.cancel("user spoke")
+    await asyncio.wait_for(task, 1)

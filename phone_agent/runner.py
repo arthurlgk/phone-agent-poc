@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from .protocol import ActResult, Command, CommandError, Screen, compress, parse_line
+from .protocol import ActResult, Command, CommandError, Screen, compress, parse_line, will_settle
 
 # A tap on an element whose words match this pattern needs a spoken "yes" first.
 RISKY = re.compile(
@@ -40,8 +40,9 @@ class RunReport:
 class Runner:
     """Holds the latest screen and runs command lines against it."""
 
-    def __init__(self, device: Device) -> None:
+    def __init__(self, device: Device, load_wait_s: float = 8.0, load_poll_s: float = 0.7) -> None:
         self.device = device
+        self.load_wait_s, self.load_poll_s = load_wait_s, load_poll_s
         self.screen: Screen | None = None
         self._cancel = asyncio.Event()
         self._lock = asyncio.Lock()
@@ -56,6 +57,18 @@ class Runner:
     async def observe(self) -> Screen:
         self.screen = await self.device.observe()
         return self.screen
+
+    async def observe_loaded(self) -> Screen:
+        """Read the screen. While it still loads (a spinner, "Sizing"), wait and read again, so the model
+        never answers from half a page. Stops after load_wait_s, or at once when the user speaks."""
+        screen = await self.observe()
+        end = time.monotonic() + self.load_wait_s
+        while will_settle(screen) and time.monotonic() < end and not self._cancel.is_set():
+            try:
+                await asyncio.wait_for(self._cancel.wait(), self.load_poll_s)
+            except asyncio.TimeoutError:
+                screen = await self.observe()
+        return screen
 
     async def run(self, text: str, confirmed: bool = False) -> RunReport:
         """Run command lines. An identical call that arrives while the first runs, or up to 1 s after it,
@@ -115,5 +128,5 @@ class Runner:
                     planned = await self.observe()
                 elif cmd.op not in ("tap", "type"):
                     planned = None  # the screen changed; read it again only if a later line needs it
-            report.screen = await self.observe()
+            report.screen = await self.observe_loaded()
             return report
