@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Phone agent – join</title>
+<style>body{font:16px -apple-system,system-ui;max-width:640px;margin:40px auto;padding:0 16px}button{font-size:18px;padding:10px 20px}#log{white-space:pre-wrap;font:13px ui-monospace,monospace;background:#f4f4f4;padding:10px;margin-top:16px;max-height:420px;overflow:auto}</style>
+<script src="https://cdn.jsdelivr.net/npm/livekit-client/dist/livekit-client.umd.min.js"></script></head>
+<body><h2>Phone agent test </h2>
+<p>You join as <b>me</b>.</p>
+<button id="go">Join and allow microphone</button> <button id="leave" disabled>Leave</button>
+<div id="log"></div>
+<script>
+const log=(...a)=>{const el=document.getElementById('log');el.textContent+=new Date().toLocaleTimeString()+'  '+a.join(' ')+'\n';el.scrollTop=1e9};
+let room;
+document.getElementById('go').onclick=async()=>{
+  const {url,token}=await (await fetch('session.json')).json();
+  room=new LivekitClient.Room();
+  room.on(LivekitClient.RoomEvent.TrackSubscribed,(t,p,part)=>{if(t.kind==='audio'){document.body.appendChild(t.attach());log('hearing',part.identity)}});
+  room.on(LivekitClient.RoomEvent.ParticipantConnected,p=>log('joined:',p.identity));
+  room.on(LivekitClient.RoomEvent.ParticipantDisconnected,p=>log('left:',p.identity));
+  room.on(LivekitClient.RoomEvent.TranscriptionReceived,(segs,p)=>segs.filter(s=>s.final).forEach(s=>log((p?.identity||'?')+':',s.text)));
+  room.on(LivekitClient.RoomEvent.Disconnected,()=>log('disconnected'));
+  await room.connect(url,token);
+  log('connected. others:',[...room.remoteParticipants.values()].map(p=>p.identity).join(', ')||'none');
+  await room.localParticipant.setMicrophoneEnabled(true); log('microphone on – talk now');
+  document.getElementById('go').disabled=true;document.getElementById('leave').disabled=false;
+};
+document.getElementById('leave').onclick=()=>{room&&room.disconnect();document.getElementById('go').disabled=false;document.getElementById('leave').disabled=true};
+</script></body></html>

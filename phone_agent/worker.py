@@ -20,6 +20,13 @@ from .protocol import EVENT_TOPIC, compress, needs_picture
 from .runner import Runner
 
 log = logging.getLogger("phone-agent")
+# Screen text and speech are private. The cloud sets LOG_SCREENS=0, so its logs keep only sizes.
+LOG_SCREENS = os.environ.get("LOG_SCREENS", "1") != "0"
+
+
+def _private(text: str) -> str:
+    return text.replace("\n", " | ")[:3000] if LOG_SCREENS else f"<{len(text)} chars>"
+
 
 INSTRUCTIONS = """You work the user's phone (an iPhone) for them, live, while you talk with them.
 You see the phone as text lines: '#12 Button "Request UberX" [tap]'. Act with run_commands, one command per line:
@@ -91,7 +98,7 @@ class PhoneAgent(Agent):
         text = compress(screen)
         if picture or needs_picture(screen):
             text += await self._send_picture()
-        log.info("look_at_screen -> %s", text.replace("\n", " | ")[:3000])
+        log.info("look_at_screen -> %s", _private(text))
         return text
 
     @function_tool()
@@ -102,17 +109,18 @@ class PhoneAgent(Agent):
             commands: Command lines, for example 'open com.ubercab.UberClient' or 'tap #12'.
             confirmed: True only after the user said yes to a risky step.
         """
-        log.info("run_commands confirmed=%s: %s", confirmed, commands.replace("\n", " ; "))
+        log.info("run_commands confirmed=%s: %s", confirmed, _private(commands))
         report = await self.runner.run(commands, confirmed=confirmed)
         text = report.for_model() + (
             "\nIf the task is not done yet, call run_commands now with the next step.")
         if report.screen and needs_picture(report.screen):
             text += await self._send_picture()
-        log.info("run_commands -> %s", text.replace("\n", " | ")[:3000])
+        log.info("run_commands -> %s", _private(text))
         return text
 
 
-server = AgentServer()
+# One warm process is enough: one user, one phone.
+server = AgentServer(num_idle_processes=1)
 
 
 @server.rtc_session(agent_name=os.environ.get("AGENT_NAME", "phone-agent"))
@@ -132,13 +140,17 @@ async def entrypoint(ctx: JobContext) -> None:
     @session.on("user_input_transcribed")
     def _log_user(ev) -> None:
         if ev.is_final:
-            log.info("USER: %s", ev.transcript)
+            log.info("USER: %s", _private(ev.transcript))
 
     @session.on("conversation_item_added")
     def _log_item(ev) -> None:
         item = ev.item
         if getattr(item, "role", None) == "assistant" and getattr(item, "text_content", None):
-            log.info("AGENT: %s", item.text_content)
+            log.info("AGENT: %s", _private(item.text_content))
+
+    @session.on("close")
+    def _done(_ev) -> None:  # the user left: end the job, so it stops costing money
+        ctx.shutdown("session closed")
 
     @ctx.room.on("data_received")
     def _device_event(packet: rtc.DataPacket) -> None:
