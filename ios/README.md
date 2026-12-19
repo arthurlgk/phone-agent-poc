@@ -1,3 +1,29 @@
+# Self Start: the phone-only iPhone app
+
+One app, one Talk button. The app turns on its local VPN, starts the runner on the phone, gets a token from the
+sign-in service, and joins a LiveKit room. The cloud agent joins the same room, and calls the app to read the
+screen and tap (PROTOCOL.md). No program runs on a Mac.
+
+| Part | Where |
+| --- | --- |
+| Talk screen, setup | `app/Sources/App.swift` |
+| Voice, transcript, RPC answers | `app/Sources/VoiceSession.swift` |
+| VPN, runner start, silent audio | `app/Sources/PhoneControl.swift`, `app/Tunnel`, `rust` |
+| Read the screen, tap (port of `bridge_ios/wda.py`) | `app/Device` |
+| Sign-in service (Railway service `sign-in`) | `phone_agent/token_server.py` |
+
+**Status:** works in the iOS Simulator with a fake runner. Not yet tested on a phone.
+
+- Build: `cargo build --release --lib --target aarch64-apple-ios` in `rust`, then `xcodegen` and `xcodebuild` in `app`.
+- Access code: copy `setup.json` (`{"url":"https://…","code":"…"}`, ignored by git) to the app's Documents. The app moves
+  it to the Keychain and deletes the file. Or type both in Setup.
+- Simulator check: `tests/fake_runner.py`, with the launch arguments `-talk -nomic`.
+- Deploy: `railway up --ci --service sign-in` and `railway up --ci --service voice-agent` from the repo root.
+- Known limits: one USB pairing is needed. After a phone restart the developer disk image is gone, and the app cannot
+  mount it yet. Only one VPN can be on.
+
+The notes below are from the first probe. They explain how the runner start works.
+
 # iPhone runner test, part 2: start the runner from the phone
 
 Goal: an app on the iPhone starts the installed WebDriverAgent runner with no Mac at run time.
