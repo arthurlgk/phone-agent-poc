@@ -2,7 +2,7 @@
 
 Goal: an app on the iPhone starts the installed WebDriverAgent runner with no Mac at run time.
 Status: WORKS after a one-time USB pairing. The app starts the runner with no starter process on the Mac.
-Open: phone lock, phone restart (disk image), long background runs.
+Open: a long phone lock, phone restart (disk image), long background runs.
 
 ## Parts
 - `vendor/idevice`: jkcoxson/idevice 49e9584 (0.1.68, MIT), patched with `run_over_rsd` in `xctest/mod.rs`.
@@ -19,6 +19,7 @@ Open: phone lock, phone restart (disk image), long background runs.
 | App through its own local VPN (10.7.0.1) | Works: pair-verify 32 ms, tunnel + RSD 159 ms, 1 disk image mounted |
 | App starts the runner | Works: runner ready about 1 s after connect. `/status` ready from inside the app and from the Mac over Wi-Fi |
 | Self Start in the background (silent audio) | Runner kept working while the benchmark ran in Settings |
+| Short phone lock (about 25 s) | Runner answered during the lock and read the screen after it. Same session, no restart |
 | Tap step median (`scripts/bench_steps.py`, 3 rounds) | 1637 ms. Part 1, other day: pymobiledevice3 1609 ms, xcodebuild 1568 ms |
 
 ## How the VPN works
