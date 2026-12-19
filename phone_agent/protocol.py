@@ -161,6 +161,10 @@ class CommandError(ValueError):
     pass
 
 
+class DeviceUnavailable(RuntimeError):
+    """The phone could not give its screen: the app on it is frozen, or the link is down."""
+
+
 def parse_line(line: str) -> Command:
     """Parse one command line. Grammar:
     tap #N | type #N "text" | swipe up|down|left|right [#N] | back | home | open <app> | wait <ms>

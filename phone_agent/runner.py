@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from .protocol import ActResult, Command, CommandError, Screen, compress, parse_line, will_settle
+from .protocol import ActResult, Command, CommandError, DeviceUnavailable, Screen, compress, parse_line, will_settle
 
 # A tap on an element whose words match this pattern needs a spoken "yes" first.
 RISKY = re.compile(
@@ -45,6 +45,8 @@ class Runner:
         self.load_wait_s, self.load_poll_s = load_wait_s, load_poll_s
         self.screen: Screen | None = None
         self._cancel = asyncio.Event()
+        self._cancel_reason = ""
+        self._turn = 0  # goes up at each cancel: a run that waited in the queue through a cancel is out of date
         self._lock = asyncio.Lock()
         # The realtime model sometimes sends the same call twice at once. Running it twice taps twice.
         self._recent: dict[tuple[str, bool, str], tuple[float, asyncio.Future[RunReport]]] = {}
@@ -52,6 +54,7 @@ class Runner:
     def cancel(self, reason: str = "user spoke") -> None:
         """Barge-in or user touch: drop every queued command. The command in flight finishes."""
         self._cancel_reason = reason
+        self._turn += 1
         self._cancel.set()
 
     async def observe(self) -> Screen:
@@ -81,52 +84,65 @@ class Runner:
         repeatable = bool(re.search(r"^\s*(swipe|back|wait)\b", text, re.M))
         if prev and (not prev[1].done() or (not repeatable and now - prev[0] < 1.0)):
             return await asyncio.shield(prev[1])
-        fut: asyncio.Future[RunReport] = asyncio.ensure_future(self._run(text, confirmed))
+        fut: asyncio.Future[RunReport] = asyncio.ensure_future(self._run(text, confirmed, self._turn))
         self._recent = {k: v for k, v in self._recent.items() if now - v[0] < 10} | {key: (now, fut)}
         report = await asyncio.shield(fut)
         self._recent[key] = (time.monotonic(), fut)  # the 1 s window counts from the end
         return report
 
-    async def _run(self, text: str, confirmed: bool = False) -> RunReport:
+    async def _run(self, text: str, confirmed: bool, turn: int) -> RunReport:
         async with self._lock:
-            self._cancel.clear()
             report = RunReport()
-            # Only tap and type need a screen to plan on. "open Settings" must not wait for a screen read
-            # first (a home screen read can take 6 s).
-            planned = self.screen
-            lines = [l for l in text.splitlines() if l.strip()]
-            for i, line in enumerate(lines):
-                if self._cancel.is_set():
-                    report.stopped = f"{self._cancel_reason}; skipped {len(lines) - i} command(s)"
-                    break
-                try:
-                    cmd = parse_line(line)
-                except CommandError as exc:
-                    report.stopped = str(exc)
-                    break
-                if cmd.op == "wait":
-                    await asyncio.sleep((cmd.ms or 0) / 1000)
-                    report.done.append(str(cmd))
-                    continue
-                if cmd.op in ("tap", "type") and planned is None:
-                    planned = await self.observe()
-                if cmd.op == "tap" and not confirmed:
-                    el = planned.by_id(cmd.target) if cmd.target is not None else None
-                    if el and RISKY.search(f"{el.label} {el.value}"):
-                        report.stopped = (
-                            f"needs_confirmation: '{el.label}' is a risky step. Ask the user; "
-                            "call again with confirmed=true only after a clear yes"
-                        )
-                        break
-                result = await self.device.act(planned.snapshot_id if planned else "", cmd)
-                if not result.ok:
-                    report.stopped = f"{cmd}: {result.error} ({result.detail or ''})"
-                    break
+            if turn != self._turn:
+                report.stopped = f"{self._cancel_reason} before this started; nothing was done"
+                report.screen = self.screen
+                return report
+            self._cancel.clear()
+            try:
+                return await self._run_lines(text, confirmed, report)
+            except DeviceUnavailable as exc:
+                self.screen = None
+                report.stopped = (f"the phone did not show its screen ({exc}). The app on it may be busy or frozen. "
+                                  "Run 'wait 2000' once. If it fails again, run 'home' and tell the user")
+                return report
+
+    async def _run_lines(self, text: str, confirmed: bool, report: RunReport) -> RunReport:
+        # Only tap and type need a screen to plan on. "open Settings" must not wait for a screen read
+        # first (a home screen read can take 6 s).
+        planned = self.screen
+        lines = [l for l in text.splitlines() if l.strip()]
+        for i, line in enumerate(lines):
+            if self._cancel.is_set():
+                report.stopped = f"{self._cancel_reason}; skipped {len(lines) - i} command(s)"
+                break
+            try:
+                cmd = parse_line(line)
+            except CommandError as exc:
+                report.stopped = str(exc)
+                break
+            if cmd.op == "wait":
+                await asyncio.sleep((cmd.ms or 0) / 1000)
                 report.done.append(str(cmd))
-                # The next line plans on the screen that this command produced.
-                if i < len(lines) - 1 and cmd.op != "type":
-                    planned = await self.observe()
-                elif cmd.op not in ("tap", "type"):
-                    planned = None  # the screen changed; read it again only if a later line needs it
-            report.screen = await self.observe_loaded()
-            return report
+                continue
+            if cmd.op in ("tap", "type") and planned is None:
+                planned = await self.observe()
+            if cmd.op == "tap" and not confirmed:
+                el = planned.by_id(cmd.target) if cmd.target is not None else None
+                if el and RISKY.search(f"{el.label} {el.value}"):
+                    report.stopped = (
+                        f"needs_confirmation: '{el.label}' is a risky step. Ask the user; "
+                        "call again with confirmed=true only after a clear yes"
+                    )
+                    break
+            result = await self.device.act(planned.snapshot_id if planned else "", cmd)
+            if not result.ok:
+                report.stopped = f"{cmd}: {result.error} ({result.detail or ''})"
+                break
+            report.done.append(str(cmd))
+            # The next line plans on the screen that this command produced.
+            if i < len(lines) - 1 and cmd.op != "type":
+                planned = await self.observe()
+            elif cmd.op not in ("tap", "type"):
+                planned = None  # the screen changed; read it again only if a later line needs it
+        report.screen = await self.observe_loaded()
+        return report

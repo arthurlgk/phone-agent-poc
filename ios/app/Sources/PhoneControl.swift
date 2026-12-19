@@ -1,5 +1,6 @@
 import AVFoundation
 import NetworkExtension
+import UIKit
 
 /// Lets the app work this iPhone: turns on the local VPN, starts the test runner, and keeps both alive.
 @MainActor final class PhoneControl: ObservableObject {
@@ -17,11 +18,20 @@ import NetworkExtension
     private let host = "10.7.0.1:49152"
     private let runnerBundle = "ai.luka.gekai.WebDriverAgentRunner.xctrunner"
     private var running = false, imageMissing = false, lastError = ""
+    private var apps = AppNames()
     private var player: AVAudioPlayer?
+    /// Called when the sound is back after another app took it.
+    var onAudioBack: (() -> Void)?
     private var observers: [NSObjectProtocol] = []
+    private var recovery: Task<Void, Never>?
 
     func say(_ s: String) { Self.log(s) }
     nonisolated static func log(_ s: String) {
+        if s.hasPrefix("APP\t") { // the list of apps from the phone: not for the log
+            let p = s.components(separatedBy: "\t")
+            if p.count == 3 { Task { @MainActor in shared.apps.add(p[1], p[2]) } }
+            return
+        }
         let line = "\(Date().formatted(date: .omitted, time: .standard)) \(s)"
         Task { @MainActor in shared.note(line, s) }
     }
@@ -52,15 +62,23 @@ import NetworkExtension
         try await vpnOn()
         step("Starting phone control. Enter your passcode if iOS asks.")
         startRunner()
+        var again = true
         for _ in 0 ..< 120 {
             try await Task.sleep(nanoseconds: 500_000_000)
-            if !running {
+            if !running, again, !imageMissing { // a start right after the last runner ended can fail once
+                again = false
+                say("starting the runner again")
+                try await Task.sleep(nanoseconds: 2_000_000_000)
+                startRunner()
+            } else if !running {
                 throw Problem(imageMissing
                     ? "iOS removed the developer files after a restart. Connect the iPhone to your Mac once, then try again."
                     : "Phone control did not start. \(lastError)")
             }
             if await wda.isReady() {
                 try await wda.start()
+                await wda.setApps(apps)
+                say("apps found: \(apps.count)")
                 on = true
                 return
             }
@@ -80,7 +98,7 @@ import NetworkExtension
 
     private func startRunner() {
         guard !running else { return }
-        running = true; imageMissing = false; lastError = ""
+        running = true; imageMissing = false; lastError = ""; apps = AppNames()
         let (file, host, bundle) = (Self.pairingFile, host, runnerBundle)
         Thread.detachNewThread {
             let r = selfstart_run(file, host, bundle) { p in if let p { PhoneControl.log(String(cString: p)) } }
@@ -135,11 +153,34 @@ import NetworkExtension
         for name in [AVAudioSession.interruptionNotification, AVAudioSession.mediaServicesWereResetNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { n in
                 let began = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue
+                let reason = n.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt
                 Task { @MainActor in
-                    PhoneControl.shared.say("audio interruption \(began ? "began" : "ended")")
-                    if !began, PhoneControl.shared.on { try? PhoneControl.shared.prepareAudio() }
+                    PhoneControl.log("audio interruption \(began ? "began, reason \(reason.map(String.init) ?? "?")" : "ended")")
+                    PhoneControl.shared.takeAudioBack()
                 }
             })
+        }
+    }
+
+    /// Another app took the sound (a video, a call). Without sound iOS stops this app within seconds, and the
+    /// runner with it. So ask for the time that iOS gives, and try to get the shared sound back until it works.
+    private func takeAudioBack() {
+        guard on, recovery == nil else { return }
+        let bg = UIApplication.shared.beginBackgroundTask(withName: "sound") { PhoneControl.log("no background time left") }
+        recovery = Task {
+            for n in 1 ... 25 {
+                do {
+                    try prepareAudio()
+                    if player?.isPlaying == true {
+                        say("sound is back after \(n) tries")
+                        onAudioBack?()
+                        break
+                    }
+                } catch { if n == 1 || n == 25 { say("sound not back: \((error as NSError).code)") } }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            recovery = nil
+            UIApplication.shared.endBackgroundTask(bg)
         }
     }
 

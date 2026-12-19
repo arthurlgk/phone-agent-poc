@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from phone_agent.protocol import Element, Screen
+from phone_agent.protocol import DeviceUnavailable, Element, Screen
 from phone_agent.runner import Runner
 from tests.fake_phone import FakePhone
 
@@ -91,3 +91,37 @@ async def test_stops_waiting_after_the_limit_or_when_the_user_speaks():
     await asyncio.sleep(0.05)
     r.cancel("user spoke")
     await asyncio.wait_for(task, 1)
+
+
+class FrozenPhone(FakePhone):
+    """The app on screen does not answer, until "home"."""
+
+    frozen = True
+
+    async def observe(self) -> Screen:
+        if self.frozen:
+            raise DeviceUnavailable("timeout")
+        return await super().observe()
+
+
+async def test_a_frozen_app_gives_the_model_a_way_out():
+    phone = FrozenPhone()
+    r = Runner(phone)
+    rep = await r.run("tap 2")
+    assert "run 'home'" in rep.for_model()
+    phone.frozen = False
+    assert (await r.run('type 1 "a"')).done == ["type #1 a"]
+
+
+async def test_commands_that_waited_through_a_barge_in_do_not_run():
+    phone = FakePhone()
+    r = Runner(phone)
+    await r.observe()
+    first = asyncio.create_task(r.run("wait 100"))
+    await asyncio.sleep(0.02)
+    old = asyncio.create_task(r.run("tap 2"))
+    await asyncio.sleep(0.02)
+    r.cancel("user spoke")
+    new = asyncio.create_task(r.run('type 1 "new"'))
+    await asyncio.gather(first, old, new)
+    assert phone.log == ["type Where to?"] and "nothing was done" in old.result().stopped

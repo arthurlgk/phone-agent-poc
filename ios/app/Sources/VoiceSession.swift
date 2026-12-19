@@ -24,6 +24,19 @@ import SwiftUI
         // PhoneControl owns the audio session: LiveKit would end it after a talk and iOS would stop the app.
         AudioManager.shared.audioSession.isAutomaticConfigurationEnabled = false
         control.onStop = { [weak self] why in self?.end(.failed(why)) }
+        control.onAudioBack = { [weak self] in self?.restartMicrophone() }
+    }
+
+    /// The voice engine stops when another app takes the sound. Turning the microphone off and on starts it again.
+    private func restartMicrophone() {
+        guard stage == .live, let room else { return }
+        Task {
+            do {
+                try await room.localParticipant.setMicrophone(enabled: false)
+                try await room.localParticipant.setMicrophone(enabled: true)
+                control.say("microphone on again")
+            } catch { control.say("microphone failed: \(error.localizedDescription)") }
+        }
     }
 
     func talk() {
@@ -89,7 +102,17 @@ import SwiftUI
         }
         try await r.registerRpcMethod("device.observe") { call in
             try fromAgent(call.callerIdentity)
-            return try await self.during { try await wda.observe().json() }
+            let t = Date()
+            func ms() -> Int { Int(Date().timeIntervalSince(t) * 1000) }
+            do {
+                let s = try await self.during { try await wda.observe() }
+                PhoneControl.log("read \(s.app) \(s.elements.count) items \(ms()) ms")
+                return s.json()
+            } catch {
+                let why = (error as? WDAError)?.text ?? error.localizedDescription
+                PhoneControl.log("read failed \(ms()) ms: \(why.prefix(200))")
+                throw Problem(why)
+            }
         }
         try await r.registerRpcMethod("device.act") { call in
             try fromAgent(call.callerIdentity)
@@ -97,7 +120,7 @@ import SwiftUI
             let cmd = Command(d["command"] as? [String: Any] ?? [:]), id = d["snapshot_id"] as? String ?? ""
             let t = Date()
             let out = try await self.during { await wda.act(id, cmd) }
-            PhoneControl.log("act \(cmd.op) ok=\(out.ok) \(out.error ?? "") \(Int(Date().timeIntervalSince(t) * 1000)) ms")
+            PhoneControl.log("act \(cmd.op) \(cmd.app ?? "") ok=\(out.ok) \(out.error ?? "") \((out.detail ?? "").prefix(200)) \(Int(Date().timeIntervalSince(t) * 1000)) ms")
             return out.json
         }
         try await r.registerRpcMethod("device.screenshot") { call in

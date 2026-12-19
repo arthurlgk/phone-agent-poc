@@ -83,11 +83,32 @@ pub async fn check_ddi(handle: &mut idevice::tcp::handle::AdapterHandle, hs: &mu
     Ok(!imgs.is_empty())
 }
 
+/// Logs one "APP<tab>name<tab>bundle id" line for each app that the home screen shows.
+async fn list_apps(ip: &mut InstallationProxyClient, log: &Log) -> Result<(), IdeviceError> {
+    let keys = ["CFBundleIdentifier", "CFBundleDisplayName", "CFBundleName", "SBAppTags"];
+    let mut opts = plist::Dictionary::new();
+    opts.insert("ApplicationType".into(), "Any".into());
+    opts.insert("ReturnAttributes".into(), plist::Value::Array(keys.iter().map(|k| (*k).into()).collect()));
+    for app in ip.browse(Some(plist::Value::Dictionary(opts))).await? {
+        let Some(d) = app.as_dictionary() else { continue };
+        let s = |k: &str| d.get(k).and_then(|v| v.as_string()).unwrap_or("").replace(['\t', '\n'], " ");
+        let hidden = d.get("SBAppTags").and_then(|v| v.as_array())
+            .is_some_and(|a| a.iter().any(|t| t.as_string() == Some("hidden")));
+        if hidden { continue }
+        let (display, name) = (s("CFBundleDisplayName"), s("CFBundleName"));
+        for n in [&display, &name] {
+            if !n.is_empty() { log.say(&format!("APP\t{n}\t{}", s("CFBundleIdentifier"))); }
+        }
+    }
+    Ok(())
+}
+
 pub async fn start_runner(rpf_path: &str, addr: SocketAddr, bundle: &str, log: &Log) -> Result<(), IdeviceError> {
     let (mut handle, mut hs) = open_tunnel(rpf_path, addr, log).await?;
     log.say(&device_name(&hs));
     let _ = check_ddi(&mut handle, &mut hs, log).await.map_err(|e| log.say(&format!("ddi check error: {e}")));
     let mut ip = InstallationProxyClient::connect_rsd(&mut handle, &mut hs).await?;
+    if let Err(e) = list_apps(&mut ip, log).await { log.say(&format!("app list error: {e}")); }
     let cfg = TestConfig::from_installation_proxy(&mut ip, bundle, None).await?;
     log.say("runner found; launching");
     run_over_rsd(handle, &hs, cfg, ios_major(&hs), &mut L(log), None).await

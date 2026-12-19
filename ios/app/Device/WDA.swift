@@ -108,6 +108,40 @@ func screenFromSource(_ source: [String: Any], width: Int, height: Int) -> Scree
     return Screen(app: app.isEmpty ? "Home Screen" : app, width: width, height: height, elements: els)
 }
 
+/// Finds an app by the name that the user says. Names come from this iPhone, for example "WeChat".
+struct AppNames {
+    private var names: [(key: String, name: String, bundle: String)] = []
+    var count: Int { Set(names.map(\.bundle)).count }
+
+    static func key(_ s: String) -> String { String(s.lowercased().filter { $0.isLetter || $0.isNumber }) }
+    mutating func add(_ name: String, _ bundle: String) { names.append((Self.key(name), name, bundle)) }
+
+    enum Match { case bundle(String), none([String]) }
+    func find(_ said: String) -> Match {
+        if let b = appIDs[said.lowercased()] { return .bundle(b) }
+        let k = Self.key(said)
+        if let hit = names.first(where: { $0.key == k || $0.bundle == said }) { return .bundle(hit.bundle) }
+        if names.isEmpty || said.contains(".") { return .bundle(said) } // a bundle id, or no list: let iOS decide
+        // "Teams" for "Microsoft Teams", "Insta" for "Instagram": only when exactly one app fits.
+        let near = k.count < 3 ? [] : names.filter { $0.key.contains(k) || ($0.key.count > 3 && k.contains($0.key)) }
+        if Set(near.map(\.bundle)).count == 1 { return .bundle(near[0].bundle) }
+        let close = near + names.filter { Self.distance($0.key, k) <= max(1, k.count / 3) }
+        var seen = Set<String>()
+        return .none(close.filter { seen.insert($0.bundle).inserted }.prefix(5).map(\.name))
+    }
+
+    private static func distance(_ a: String, _ b: String) -> Int {
+        let b = Array(b)
+        var row = Array(0 ... b.count)
+        for (i, x) in a.enumerated() {
+            var last = row[0]
+            row[0] = i + 1
+            for j in b.indices { (last, row[j + 1]) = (row[j + 1], min(last + (x == b[j] ? 0 : 1), row[j] + 1, row[j + 1] + 1)) }
+        }
+        return row[b.count]
+    }
+}
+
 struct WDAError: Error { let text: String }
 
 actor WDA {
@@ -117,6 +151,7 @@ actor WDA {
     private var session: String?
     private(set) var size = (0, 0)
     private var recent: [Screen] = []        // the last 5 snapshots, so a command can name the one it planned on
+    private var apps = AppNames()
     private var inflight: Task<Screen, Error>? // the runner reads one tree at a time: share the read
     private var acted = false                // an action ran since the last read: the next read must settle first
     private var actedOp = ""
@@ -126,9 +161,11 @@ actor WDA {
     init(base: String = "http://127.0.0.1:8100", settle: Double = 0.35) {
         self.base = base; self.settle = settle
         let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = 20
+        c.timeoutIntervalForRequest = 15 // less than the agent's limit, so it gets our answer
         http = URLSession(configuration: c)
     }
+
+    func setApps(_ a: AppNames) { apps = a }
 
     @discardableResult
     private func call(_ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> Any? {
@@ -160,6 +197,10 @@ actor WDA {
         guard let id = r["sessionId"] as? String ?? (r["value"] as? [String: Any])?["sessionId"] as? String
         else { throw WDAError(text: "no session id") }
         session = id
+        // No waiting for "idle": a moving app is never idle, and settledRead() waits for the screen itself.
+        // The deadline frees the runner when the app on screen is frozen; without it one read blocks for ever.
+        try await call("POST", s("/appium/settings"), ["settings": [
+            "waitForIdleTimeout": 0, "animationCoolOffTimeout": 0, "accessibilityDeadline": 5]])
         let s = try await call("GET", s("/window/size")) as? [String: Any] ?? [:]
         size = (num(s["width"]), num(s["height"]))
         inflight = nil; acted = false; freshID = ""
@@ -181,7 +222,7 @@ actor WDA {
     /// a scroll, which keeps gliding: then read until two reads agree.
     private func settledRead() async throws -> Screen {
         let scrolled = actedOp == "swipe", old = before
-        try await Task.sleep(nanoseconds: UInt64(settle * 1e9))
+        try await Task.sleep(nanoseconds: UInt64(settle * (actedOp == "home" ? 2.5 : 1) * 1e9))
         var screen = try await read()
         for _ in 0 ..< 2 {
             if !scrolled, screen.snapshotID != old { return screen }
@@ -295,10 +336,15 @@ actor WDA {
         case "home":
             try await call("POST", "/wda/homescreen")
         case "open":
-            let app = cmd.app ?? ""
-            let bundle = appIDs[app.lowercased()] ?? app
+            let bundle: String
+            switch apps.find(cmd.app ?? "") {
+            case let .bundle(b): bundle = b
+            case let .none(close):
+                return .fail("no_app", "no app named '\(cmd.app ?? "")' on this phone"
+                    + (close.isEmpty ? "" : ". Close names: \(close.joined(separator: ", "))"))
+            }
             if freshStart.contains(bundle) { try await call("POST", s("/wda/apps/terminate"), ["bundleId": bundle]) }
-            try await call("POST", s("/wda/apps/launch"), ["bundleId": bundle])
+            try await call("POST", s("/wda/apps/launch"), ["bundleId": bundle, "shouldWaitForQuiescence": false])
         default:
             return .fail("unsupported", cmd.op)
         }

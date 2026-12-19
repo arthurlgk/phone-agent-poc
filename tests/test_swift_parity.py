@@ -123,3 +123,16 @@ async def test_same_calls_for_the_same_commands(tool):
     srv.shutdown()
     assert FakeRunner.calls == want_calls
     assert [(r["ok"], r.get("error")) for r in got[2:]] == [(r.ok, r.error) for r in want]
+
+
+async def test_app_names_from_the_phone(tool):
+    apps = {"WeChat": "com.tencent.xin", "Instagram": "com.burbn.instagram", "Microsoft Teams": "com.microsoft.teams",
+            "YouTube": "com.google.ios.youtube", "YouTube Music": "com.google.ios.youtubemusic", "X": "com.atebits.Tweetie2",
+            "小红书": "com.xingin.discover", "Google Maps": "com.google.Maps"}
+    want = {"wechat": "com.tencent.xin", "We Chat": "com.tencent.xin", "insta": "com.burbn.instagram",
+            "Teams": "com.microsoft.teams", "YouTube": "com.google.ios.youtube", "x": "com.atebits.Tweetie2",
+            "小红书": "com.xingin.discover", "com.foo.bar": "com.foo.bar", "Settings": "com.apple.Preferences",
+            "Maps": "com.apple.Maps", "Wechet": ["WeChat"], "Banking": []}
+    got = ask(tool, {"apps": apps, "find": list(want)})[0]
+    assert got == want
+    assert ask(tool, {"apps": {}, "find": ["Foo"]})[0] == {"Foo": "Foo"}

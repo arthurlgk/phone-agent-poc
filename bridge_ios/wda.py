@@ -148,6 +148,10 @@ class WDA:
     async def _new_session(self) -> None:
         r = await self.http.post("/session", json={"capabilities": {"alwaysMatch": {}}})
         self.session = r.json().get("sessionId") or r.json()["value"]["sessionId"]
+        # No waiting for "idle": a moving app is never idle, and _settled_read waits for the screen itself. The
+        # deadline frees WDA when the app on screen is frozen; without it one read blocks for ever.
+        await self._call("POST", self._s("/appium/settings"), {"settings": {
+            "waitForIdleTimeout": 0, "animationCoolOffTimeout": 0, "accessibilityDeadline": 5}})
         size = await self._call("GET", f"/session/{self.session}/window/size")
         self.size = (int(size["width"]), int(size["height"]))
 
@@ -166,7 +170,8 @@ class WDA:
         """After an action the screen animates (a push takes about 0.35 s). Wait that long, then read once.
         Read again only if the screen has not changed yet (the app was slow), or after a scroll, which keeps
         gliding: then read until two reads agree. Each read costs 0.3 to 1 s, so fewer reads = faster steps."""
-        await asyncio.sleep(self.settle_s)
+        # the way home is a longer animation, and WDA reports the old app until it ends
+        await asyncio.sleep(self.settle_s * (2.5 if self._acted_op == "home" else 1))
         screen = await self._read()
         scrolled = self._acted_op == "swipe"
         for _ in range(tries - 1):
@@ -261,7 +266,8 @@ class WDA:
                 bundle = APP_IDS.get(app.lower(), app)
                 if bundle in FRESH_START:  # Settings reopens on the last deep page; start it at its top screen
                     await self._call("POST", self._s("/wda/apps/terminate"), {"bundleId": bundle})
-                await self._call("POST", self._s("/wda/apps/launch"), {"bundleId": bundle})
+                await self._call("POST", self._s("/wda/apps/launch"),
+                                 {"bundleId": bundle, "shouldWaitForQuiescence": False})
             else:
                 return ActResult(False, "unsupported", cmd.op)
         except RuntimeError as exc:

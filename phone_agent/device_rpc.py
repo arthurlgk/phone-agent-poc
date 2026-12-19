@@ -7,11 +7,11 @@ import json
 
 from livekit import rtc
 
-from .protocol import RPC_ACT, RPC_OBSERVE, RPC_SCREENSHOT, SCREENSHOT_TOPIC, VERSION, ActResult, Command, Screen
+from .protocol import RPC_ACT, RPC_OBSERVE, RPC_SCREENSHOT, SCREENSHOT_TOPIC, VERSION, ActResult, Command, DeviceUnavailable, Screen
 
 
 class LiveKitDevice:
-    def __init__(self, room: rtc.Room, identity: str, timeout: float = 20.0) -> None:
+    def __init__(self, room: rtc.Room, identity: str, timeout: float = 25.0) -> None:
         self.room, self.identity, self.timeout = room, identity, timeout
         self._picture: asyncio.Future[bytes] | None = None
         room.register_byte_stream_handler(SCREENSHOT_TOPIC, self._on_picture)
@@ -32,9 +32,12 @@ class LiveKitDevice:
         return await asyncio.wait_for(self._picture, self.timeout)
 
     async def observe(self) -> Screen:
-        raw = await self.room.local_participant.perform_rpc(
-            destination_identity=self.identity, method=RPC_OBSERVE, payload="{}", response_timeout=self.timeout
-        )
+        try:
+            raw = await self.room.local_participant.perform_rpc(
+                destination_identity=self.identity, method=RPC_OBSERVE, payload="{}", response_timeout=self.timeout
+            )
+        except rtc.RpcError as exc:
+            raise DeviceUnavailable(exc.message) from exc
         return Screen.from_json(raw)
 
     async def act(self, snapshot_id: str, command: Command) -> ActResult:

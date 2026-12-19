@@ -16,7 +16,7 @@ from livekit.agents import Agent, AgentServer, AgentSession, JobContext, RunCont
 from livekit.plugins import google
 
 from .device_rpc import LiveKitDevice
-from .protocol import EVENT_TOPIC, compress, needs_picture
+from .protocol import EVENT_TOPIC, DeviceUnavailable, compress, needs_picture
 from .runner import Runner
 
 log = logging.getLogger("phone-agent")
@@ -35,6 +35,7 @@ The #N numbers change on every screen. Use only numbers from the latest screen y
 How the iPhone works:
 - To start an app, use "open Settings", "open Notes", "open Safari" (an app name or a bundle id). Do not hunt
   for icons on the home screen pages.
+- If "open" says no_app, use one of the close names it gives, or ask the user for the name under the icon.
 - You see only what is on screen now. A "More" line means the list goes on: swipe up to see more rows.
 - In a list, tap the row (a Button or Cell line) to go into it. A row label like "Wi-Fi, Home" means
   the row Wi-Fi with the value Home.
@@ -94,7 +95,10 @@ class PhoneAgent(Agent):
         Args:
             picture: True to also get a screenshot, when the text does not say what is on screen.
         """
-        screen = await self.runner.observe_loaded()
+        try:
+            screen = await self.runner.observe_loaded()
+        except DeviceUnavailable as exc:
+            return f"the phone did not show its screen ({exc}). Wait a moment and look again, or run 'home'."
         text = compress(screen)
         if picture or needs_picture(screen):
             text += await self._send_picture()
