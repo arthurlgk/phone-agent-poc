@@ -170,8 +170,7 @@ class WDA:
         """After an action the screen animates (a push takes about 0.35 s). Wait that long, then read once.
         Read again only if the screen has not changed yet (the app was slow), or after a scroll, which keeps
         gliding: then read until two reads agree. Each read costs 0.3 to 1 s, so fewer reads = faster steps."""
-        # the way home is a longer animation, and WDA reports the old app until it ends
-        await asyncio.sleep(self.settle_s * (2.5 if self._acted_op == "home" else 1))
+        await asyncio.sleep(self.settle_s)
         screen = await self._read()
         scrolled = self._acted_op == "swipe"
         for _ in range(tries - 1):
@@ -261,6 +260,11 @@ class WDA:
                                  {"fromX": 2, "fromY": h // 2, "toX": int(w * .7), "toY": h // 2, "duration": 0.1})
             elif cmd.op == "home":
                 await self._call("POST", "/wda/homescreen")
+                # The call returns at once, but WDA reports the old app for about 1 s more.
+                for _ in range(20):
+                    if (await self._call("GET", "/wda/activeAppInfo"))["bundleId"] == "com.apple.springboard":
+                        break
+                    await asyncio.sleep(0.1)
             elif cmd.op == "open":
                 app = cmd.app or ""
                 bundle = APP_IDS.get(app.lower(), app)

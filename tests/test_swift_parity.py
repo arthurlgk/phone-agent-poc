@@ -82,7 +82,8 @@ class FakeRunner(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self._send({"width": W, "height": H} if self.path.endswith("/window/size") else
-                   {"ready": True} if self.path == "/status" else PNG if self.path == "/screenshot" else TREE)
+                   {"ready": True} if self.path == "/status" else
+                   {"bundleId": "com.apple.springboard"} if self.path == "/wda/activeAppInfo" else PNG if self.path == "/screenshot" else TREE)
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"null")

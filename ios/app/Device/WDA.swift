@@ -222,7 +222,7 @@ actor WDA {
     /// a scroll, which keeps gliding: then read until two reads agree.
     private func settledRead() async throws -> Screen {
         let scrolled = actedOp == "swipe", old = before
-        try await Task.sleep(nanoseconds: UInt64(settle * (actedOp == "home" ? 2.5 : 1) * 1e9))
+        try await Task.sleep(nanoseconds: UInt64(settle * 1e9))
         var screen = try await read()
         for _ in 0 ..< 2 {
             if !scrolled, screen.snapshotID != old { return screen }
@@ -335,6 +335,13 @@ actor WDA {
             try await drag((2, h / 2), (at(w, 0.7), h / 2))
         case "home":
             try await call("POST", "/wda/homescreen")
+            // The call returns at once, but WDA reports the old app for about 1 s more.
+            let end = Date().addingTimeInterval(2.5)
+            while Date() < end {
+                let front = try? await call("GET", "/wda/activeAppInfo") as? [String: Any]
+                if front == nil || front?["bundleId"] as? String == "com.apple.springboard" { break }
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
         case "open":
             let bundle: String
             switch apps.find(cmd.app ?? "") {
