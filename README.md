@@ -64,6 +64,19 @@ Done when: the agent taps on the iPhone while you talk, stops when you talk over
 Optional settings: `GEMINI_MODEL` (default `gemini-4-live`), `AGENT_NAME` (default `phone-agent`),
 `PHONE_IDENTITY` (default `phone`).
 
+## Run the agent in the cloud (no agent on the Mac)
+
+The worker runs on Railway: project `phone-agent`, service `voice-agent`, built from `Dockerfile`. It connects
+out to LiveKit Cloud, so it needs no public address. The keys are Railway variables. `LOG_SCREENS=0` keeps
+screen text and speech out of the logs.
+
+1. Deploy the current folder: `railway up --ci`.
+2. Start the bridge: `uv run --env-file .env python -m bridge_ios.bridge --room phone-test --wda http://<phone ip>:8100`.
+3. Start a voice session: `uv run --env-file .env python scripts/session.py`.
+4. Serve the page: `python3 -m http.server 8765 --bind 127.0.0.1 -d scripts/join`. Open http://localhost:8765.
+
+Do not start a local worker with the same `.env`: LiveKit would share the sessions between both workers.
+
 ## Stage 2 plan: no Mac
 
 WhalePhone shows the path. The app pairs with its own iPhone as a Wi-Fi computer and then uses the developer services.
