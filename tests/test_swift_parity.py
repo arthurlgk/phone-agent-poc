@@ -129,10 +129,11 @@ async def test_same_calls_for_the_same_commands(tool):
 async def test_app_names_from_the_phone(tool):
     apps = {"WeChat": "com.tencent.xin", "Instagram": "com.burbn.instagram", "Microsoft Teams": "com.microsoft.teams",
             "YouTube": "com.google.ios.youtube", "YouTube Music": "com.google.ios.youtubemusic", "X": "com.atebits.Tweetie2",
-            "小红书": "com.xingin.discover", "Google Maps": "com.google.Maps"}
+            "rednote": "com.xingin.discover", "Google Maps": "com.google.Maps"}
     want = {"wechat": "com.tencent.xin", "We Chat": "com.tencent.xin", "insta": "com.burbn.instagram",
             "Teams": "com.microsoft.teams", "YouTube": "com.google.ios.youtube", "x": "com.atebits.Tweetie2",
-            "小红书": "com.xingin.discover", "com.foo.bar": "com.foo.bar", "Settings": "com.apple.Preferences",
+            "小红书": "com.xingin.discover", "red notes": "com.xingin.discover", "微信": "com.tencent.xin",
+            "抖音": [], "com.foo.bar": "com.foo.bar", "Settings": "com.apple.Preferences",
             "Maps": "com.apple.Maps", "Wechet": ["WeChat"], "Banking": []}
     got = ask(tool, {"apps": apps, "find": list(want)})[0]
     assert got == want

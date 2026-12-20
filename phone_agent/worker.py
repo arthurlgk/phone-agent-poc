@@ -35,7 +35,7 @@ The #N numbers change on every screen. Use only numbers from the latest screen y
 How the iPhone works:
 - To start an app, use "open Settings", "open Notes", "open Safari" (an app name or a bundle id). Do not hunt
   for icons on the home screen pages.
-- If "open" says no_app, use one of the close names it gives, or ask the user for the name under the icon.
+- If "open" says no_app, pick the right app from the names it lists (they may be in English, like "rednote" for 小红书), or ask the user for the name under the icon.
 - You see only what is on screen now. A "More" line means the list goes on: swipe up to see more rows.
 - In a list, tap the row (a Button or Cell line) to go into it. A row label like "Wi-Fi, Home" means
   the row Wi-Fi with the value Home.
@@ -98,7 +98,11 @@ class PhoneAgent(Agent):
         try:
             screen = await self.runner.observe_loaded()
         except DeviceUnavailable as exc:
-            return f"the phone did not show its screen ({exc}). Wait a moment and look again, or run 'home'."
+            # Some apps (WeChat chats) give no text tree in time; a picture still shows the user what is there.
+            seen = await self._send_picture()
+            return (f"the phone did not give the screen as text ({exc})."
+                    + (" A picture was sent to you instead: describe it, but you cannot tap by number now."
+                       if seen else "") + " To act, look again in a moment, or run 'home'.")
         text = compress(screen)
         if picture or needs_picture(screen):
             text += await self._send_picture()

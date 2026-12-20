@@ -27,6 +27,18 @@ private let appIDs = [
     "wallet": "com.apple.Passbook", "health": "com.apple.Health", "facetime": "com.apple.facetime",
     "uber": "com.ubercab.UberClient", "whatsapp": "net.whatsapp.WhatsApp", "airbnb": "com.airbnb.app",
 ]
+/// Names that people say but that iOS does not give: the name in another language, or an old name.
+/// Used only when the app is on the phone.
+private let otherNames = [
+    "小红书": "com.xingin.discover", "xiaohongshu": "com.xingin.discover", "red": "com.xingin.discover",
+    "微信": "com.tencent.xin", "weixin": "com.tencent.xin", "抖音": "com.ss.iphone.ugc.Aweme",
+    "douyin": "com.ss.iphone.ugc.Aweme", "支付宝": "com.alipay.iphoneclient", "alipay": "com.alipay.iphoneclient",
+    "淘宝": "com.taobao.taobao4iphone", "美团": "com.meituan.imeituan", "大众点评": "com.dianping.dpscope",
+    "哔哩哔哩": "tv.danmaku.bilianime", "b站": "tv.danmaku.bilianime", "高德地图": "com.autonavi.amap",
+    "拼多多": "com.xunmeng.pinduoduo", "京东": "com.360buy.jdmobile", "网易云音乐": "com.netease.cloudmusic",
+    "qq": "com.tencent.mqq", "twitter": "com.atebits.Tweetie2",
+]
+
 /// Apps that "open" restarts, so they show their top screen and not the page the user left them on.
 private let freshStart: Set = ["com.apple.Preferences"]
 
@@ -120,6 +132,9 @@ struct AppNames {
     func find(_ said: String) -> Match {
         if let b = appIDs[said.lowercased()] { return .bundle(b) }
         let k = Self.key(said)
+        if let b = otherNames[said.lowercased()] ?? otherNames[k], names.isEmpty || names.contains(where: { $0.bundle == b }) {
+            return .bundle(b)
+        }
         if let hit = names.first(where: { $0.key == k || $0.bundle == said }) { return .bundle(hit.bundle) }
         if names.isEmpty || said.contains(".") { return .bundle(said) } // a bundle id, or no list: let iOS decide
         // "Teams" for "Microsoft Teams", "Insta" for "Instagram": only when exactly one app fits.
@@ -128,6 +143,12 @@ struct AppNames {
         let close = near + names.filter { Self.distance($0.key, k) <= max(1, k.count / 3) }
         var seen = Set<String>()
         return .none(close.filter { seen.insert($0.bundle).inserted }.prefix(5).map(\.name))
+    }
+
+    /// Names of the apps that the user installed, for the model to choose from.
+    var installed: [String] {
+        var seen = Set<String>()
+        return names.filter { !$0.bundle.hasPrefix("com.apple.") && seen.insert($0.bundle).inserted }.map(\.name).sorted()
     }
 
     private static func distance(_ a: String, _ b: String) -> Int {
@@ -348,7 +369,8 @@ actor WDA {
             case let .bundle(b): bundle = b
             case let .none(close):
                 return .fail("no_app", "no app named '\(cmd.app ?? "")' on this phone"
-                    + (close.isEmpty ? "" : ". Close names: \(close.joined(separator: ", "))"))
+                    + (close.isEmpty ? "" : ". Close names: \(close.joined(separator: ", "))")
+                    + ". Apps the user installed: \(apps.installed.prefix(120).joined(separator: ", "))")
             }
             if freshStart.contains(bundle) { try await call("POST", s("/wda/apps/terminate"), ["bundleId": bundle]) }
             try await call("POST", s("/wda/apps/launch"), ["bundleId": bundle, "shouldWaitForQuiescence": false])
