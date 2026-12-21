@@ -14,6 +14,7 @@ import hashlib
 import json
 import re
 import shlex
+from urllib.parse import quote
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -54,7 +55,29 @@ def needs_picture(screen: "Screen") -> bool:
     unnamed = [e for e in items if not (e.label or e.value or e.hint)]
     return len(items) < 3 or len(unnamed) >= 4 or len(unnamed) >= 0.3 * len(items)
 
-OPS = ("tap", "type", "swipe", "back", "home", "open", "wait")
+OPS = ("tap", "type", "swipe", "back", "home", "open", "wait", "search")
+
+# "search <app> <text>" opens the app's own search results with one link: one step, not open + tap + type.
+# Only these fixed links: the model cannot send a URL of its own.
+SEARCH_LINKS = {
+    "rednote": "xhsdiscover://search/result?keyword={q}",
+    "youtube": "youtube://results?search_query={q}",
+    "maps": "maps://?q={q}",
+    "google maps": "comgooglemaps://?q={q}",
+    "google": "https://www.google.com/search?q={q}",
+    "safari": "https://www.google.com/search?q={q}",
+    "app store": "itms-apps://search.itunes.apple.com/WebObjects/MZSearch.woa/wa/search?media=software&term={q}",
+    "spotify": "spotify:search:{q}",
+}
+SEARCH_NAMES = {"小红书": "rednote", "xiaohongshu": "rednote", "red": "rednote", "apple maps": "maps", "web": "google"}
+
+
+def search_link(app: str, query: str) -> str:
+    key = SEARCH_NAMES.get(app.lower(), app.lower())
+    if key not in SEARCH_LINKS:
+        raise CommandError(f"no search link for {app!r}: use open, then tap the search field and type, in one batch."
+                           f" Search links exist for: {', '.join(SEARCH_LINKS)}")
+    return SEARCH_LINKS[key].format(q=quote(query))
 DIRECTIONS = ("up", "down", "left", "right")
 
 
@@ -168,6 +191,7 @@ class DeviceUnavailable(RuntimeError):
 def parse_line(line: str) -> Command:
     """Parse one command line. Grammar:
     tap #N | type #N "text" | swipe up|down|left|right [#N] | back | home | open <app> | wait <ms>
+    | search <app> "text"
     """
     try:
         words = shlex.split(line.strip())
@@ -190,8 +214,12 @@ def parse_line(line: str) -> Command:
             return Command(op)
         if op == "open" and args:  # "open App Store" has a space
             return Command("open", app=" ".join(args))
+        if op == "search" and len(args) >= 2:  # search rednote "hot pot"  |  search "app store" "notes app"
+            return Command("link", text=search_link(args[0], " ".join(args[1:])), app=args[0])
         if op == "wait" and len(args) == 1:
             return Command("wait", ms=min(int(args[0]), 5000))
+    except CommandError:
+        raise
     except ValueError as exc:
         raise CommandError(f"bad argument in {line!r}") from exc
     raise CommandError(f"unknown command {line!r}")

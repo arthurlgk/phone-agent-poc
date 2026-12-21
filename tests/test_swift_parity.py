@@ -107,7 +107,8 @@ async def test_same_calls_for_the_same_commands(tool):
             *[Command("swipe", direction=d) for d in ("up", "down", "left", "right")],
             *[Command("swipe", 3, direction=d) for d in ("up", "down", "left", "right")],
             Command("back"), Command("home"), Command("open", app="Settings"), Command("open", app="App Store"),
-            Command("open", app="no.such.app"), Command("fly")]
+            Command("open", app="no.such.app"), Command("link", text="xhsdiscover://search/result?keyword=a%20b"),
+            Command("link", text="tel:123"), Command("fly")]
 
     async def python():
         wda = WDA(base)

@@ -42,6 +42,9 @@ APP_IDS = {
     "uber": "com.ubercab.UberClient", "whatsapp": "net.whatsapp.WhatsApp", "airbnb": "com.airbnb.app",
 }
 
+# Links that call, text or mail someone: never from the agent.
+BLOCKED_SCHEMES = {"tel", "telprompt", "sms", "facetime", "facetime-audio", "mailto"}
+
 # Apps that "open" restarts, so they show their top screen and not the page the user left them on.
 FRESH_START = {"com.apple.Preferences"}
 
@@ -170,7 +173,7 @@ class WDA:
         """After an action the screen animates (a push takes about 0.35 s). Wait that long, then read once.
         Read again only if the screen has not changed yet (the app was slow), or after a scroll, which keeps
         gliding: then read until two reads agree. Each read costs 0.3 to 1 s, so fewer reads = faster steps."""
-        await asyncio.sleep(self.settle_s)
+        await asyncio.sleep(self.settle_s * (3 if self._acted_op == "link" else 1))
         screen = await self._read()
         scrolled = self._acted_op == "swipe"
         for _ in range(tries - 1):
@@ -272,6 +275,8 @@ class WDA:
                     await self._call("POST", self._s("/wda/apps/terminate"), {"bundleId": bundle})
                 await self._call("POST", self._s("/wda/apps/launch"),
                                  {"bundleId": bundle, "shouldWaitForQuiescence": False})
+            elif cmd.op == "link" and cmd.text and not cmd.text.split(":")[0].lower() in BLOCKED_SCHEMES:
+                await self._call("POST", self._s("/url"), {"url": cmd.text})
             else:
                 return ActResult(False, "unsupported", cmd.op)
         except RuntimeError as exc:

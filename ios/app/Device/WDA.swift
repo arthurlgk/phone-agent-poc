@@ -39,6 +39,9 @@ private let otherNames = [
     "qq": "com.tencent.mqq", "twitter": "com.atebits.Tweetie2",
 ]
 
+/// Links that call, text or mail someone: never from the agent.
+private let blockedSchemes: Set = ["tel", "telprompt", "sms", "facetime", "facetime-audio", "mailto"]
+
 /// Apps that "open" restarts, so they show their top screen and not the page the user left them on.
 private let freshStart: Set = ["com.apple.Preferences"]
 
@@ -246,7 +249,7 @@ actor WDA {
     /// a scroll, which keeps gliding: then read until two reads agree.
     private func settledRead() async throws -> Screen {
         let scrolled = actedOp == "swipe", old = before
-        try await Task.sleep(nanoseconds: UInt64(settle * 1e9))
+        try await Task.sleep(nanoseconds: UInt64(settle * (actedOp == "link" ? 3 : 1) * 1e9))
         var screen = try await read()
         for _ in 0 ..< 2 {
             if !scrolled, screen.snapshotID != old { return screen }
@@ -277,13 +280,13 @@ actor WDA {
               let src = CGImageSourceCreateWithData(png as CFData, nil),
               let img = CGImageSourceCreateThumbnailAtIndex(src, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
-                  kCGImageSourceThumbnailMaxPixelSize: max(size.0, size.1, 400),
+                  kCGImageSourceThumbnailMaxPixelSize: 720, // enough to read; half the bytes of full size
               ] as CFDictionary)
         else { throw WDAError(text: "bad screenshot") }
         let out = NSMutableData()
         guard let dst = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil)
         else { throw WDAError(text: "no jpeg writer") }
-        CGImageDestinationAddImage(dst, img, [kCGImageDestinationLossyCompressionQuality: 0.7] as CFDictionary)
+        CGImageDestinationAddImage(dst, img, [kCGImageDestinationLossyCompressionQuality: 0.6] as CFDictionary)
         guard CGImageDestinationFinalize(dst) else { throw WDAError(text: "jpeg failed") }
         return out as Data
     }
@@ -377,6 +380,8 @@ actor WDA {
             }
             if freshStart.contains(bundle) { try await call("POST", s("/wda/apps/terminate"), ["bundleId": bundle]) }
             try await call("POST", s("/wda/apps/launch"), ["bundleId": bundle, "shouldWaitForQuiescence": false])
+        case "link" where !blockedSchemes.contains((cmd.text ?? "").split(separator: ":").first.map { $0.lowercased() } ?? ""):
+            try await call("POST", s("/url"), ["url": cmd.text ?? ""])
         default:
             return .fail("unsupported", cmd.op)
         }

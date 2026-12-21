@@ -125,3 +125,20 @@ async def test_commands_that_waited_through_a_barge_in_do_not_run():
     new = asyncio.create_task(r.run('type 1 "new"'))
     await asyncio.gather(first, old, new)
     assert phone.log == ["type Where to?"] and "nothing was done" in old.result().stopped
+
+
+def test_search_is_one_fixed_link():
+    from phone_agent.protocol import CommandError, parse_line
+    c = parse_line('search 小红书 "hot pot 火锅"')
+    assert c.op == "link" and c.text == "xhsdiscover://search/result?keyword=hot%20pot%20%E7%81%AB%E9%94%85"
+    assert parse_line('search "app store" notes').text.endswith("term=notes")
+    try:
+        parse_line('search WeChat "x"')
+        raise AssertionError("WeChat has no search link")
+    except CommandError as exc:
+        assert "rednote" in str(exc)
+    try:
+        parse_line('link "tel:123"')
+        raise AssertionError("the model cannot send its own links")
+    except CommandError:
+        pass

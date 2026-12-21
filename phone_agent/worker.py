@@ -31,6 +31,7 @@ def _private(text: str) -> str:
 INSTRUCTIONS = """You work the user's phone (an iPhone) for them, live, while you talk with them.
 You see the phone as text lines: '#12 Button "Request UberX" [tap]'. Act with run_commands, one command per line:
   tap #N | type #N "text" | swipe up|down|left|right | swipe left #N | back | home | open <app> | wait <ms>
+  | search <app> "text"
 The #N numbers change on every screen. Use only numbers from the latest screen you got.
 How the iPhone works:
 - To start an app, use "open Settings", "open Notes", "open Safari" (an app name or a bundle id). Do not hunt
@@ -43,10 +44,13 @@ How the iPhone works:
   there is no such button.
 - In Settings, if a row is not on screen, use the Search field: type #N "General" and tap the result.
 - "swipe left #N" swipes on one row, for example to show its Delete button in a list.
-- Only the commands above exist. There are no URLs or deep links (no "prefs:...").
+- To search in rednote (小红书), YouTube, Maps, Google Maps, Google, the App Store or Spotify, use one line:
+  search rednote "hot pot". It opens the results directly. For other apps, send open, the tap on the search
+  field, the type, and the tap on the search key in ONE batch when you can see them.
+- Only the commands above exist. You cannot send your own URLs or deep links (no "prefs:...").
 - A Switch value="1" is on, value="0" is off.
-- Some apps (WeChat, web pages, games) have items with no name. Then you also get a picture of the screen:
-  use it to see what those items show. You can ask for a picture with look_at_screen(picture=true).
+- Some apps (WeChat, rednote, web pages, games) have items with no name. Then you get a picture of the first
+  such screen of an app. For later screens, ask with look_at_screen(picture=true) only if the text is not enough.
 - Say that something is open or done only after a tool result shows it on the new screen.
 - Read numbers and names exactly as the screen shows them. Do not calculate them yourself. If a screen
   says it is still loading, wait and look again first.
@@ -71,6 +75,7 @@ class PhoneAgent(Agent):
         super().__init__(instructions=INSTRUCTIONS)
         self.runner = runner
         self.device = device
+        self._pictured_app = ""
 
     async def _send_picture(self) -> str:
         """Show the model a screenshot as one video frame. Returns a note for the tool result."""
@@ -104,7 +109,8 @@ class PhoneAgent(Agent):
                     + (" A picture was sent to you instead: describe it, but you cannot tap by number now."
                        if seen else "") + " To act, look again in a moment, or run 'home'.")
         text = compress(screen)
-        if picture or needs_picture(screen):
+        if picture or (needs_picture(screen) and screen.app != self._pictured_app):
+            self._pictured_app = screen.app
             text += await self._send_picture()
         log.info("look_at_screen -> %s", _private(text))
         return text
@@ -121,7 +127,9 @@ class PhoneAgent(Agent):
         report = await self.runner.run(commands, confirmed=confirmed)
         text = report.for_model() + (
             "\nIf the task is not done yet, call run_commands now with the next step.")
-        if report.screen and needs_picture(report.screen):
+        # A picture costs 1 to 2 s and slows the model: send one per app, and more only when asked.
+        if report.screen and needs_picture(report.screen) and report.screen.app != self._pictured_app:
+            self._pictured_app = report.screen.app
             text += await self._send_picture()
         log.info("run_commands -> %s", _private(text))
         return text
