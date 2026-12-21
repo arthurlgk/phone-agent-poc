@@ -142,3 +142,15 @@ def test_search_is_one_fixed_link():
         raise AssertionError("the model cannot send its own links")
     except CommandError:
         pass
+
+
+def test_unnamed_cards_say_where_they_are():
+    from phone_agent.protocol import compress, page_key
+    s = Screen(platform="ios", app="rednote", width=400, height=900, elements=[
+        Element(1, "Button", label="Search", rect=(0, 0, 400, 50)),
+        Element(2, "Cell", rect=(0, 100, 200, 250)), Element(3, "Cell", rect=(200, 100, 200, 250)),
+        Element(4, "Cell", rect=(0, 650, 200, 250))])
+    text = compress(s)
+    assert "#2 Cell (no name, top left)" in text and "#3 Cell (no name, top right)" in text
+    assert "#4 Cell (no name, bottom left)" in text
+    assert page_key(s) == "rednote|Search"

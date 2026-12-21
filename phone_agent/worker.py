@@ -16,7 +16,7 @@ from livekit.agents import Agent, AgentServer, AgentSession, JobContext, RunCont
 from livekit.plugins import google
 
 from .device_rpc import LiveKitDevice
-from .protocol import EVENT_TOPIC, DeviceUnavailable, compress, needs_picture
+from .protocol import EVENT_TOPIC, DeviceUnavailable, compress, needs_picture, page_key
 from .runner import Runner
 
 log = logging.getLogger("phone-agent")
@@ -50,7 +50,10 @@ How the iPhone works:
 - Only the commands above exist. You cannot send your own URLs or deep links (no "prefs:...").
 - A Switch value="1" is on, value="0" is off.
 - Some apps (WeChat, rednote, web pages, games) have items with no name. Then you get a picture of the first
-  such screen of an app. For later screens, ask with look_at_screen(picture=true) only if the text is not enough.
+  such screen of each page. After a scroll, ask with look_at_screen(picture=true) only if the text is not enough.
+- Items with no name show where they are: '#31 Cell (no name, top left)'. In feeds with cards (rednote, Instagram,
+  YouTube), "the first post" is the card at the top left, under the top bar; "the second" is the one to its right.
+  Tap it by its # number. Never make up a # number: use only numbers from the latest screen.
 - Say that something is open or done only after a tool result shows it on the new screen.
 - Read numbers and names exactly as the screen shows them. Do not calculate them yourself. If a screen
   says it is still loading, wait and look again first.
@@ -109,8 +112,8 @@ class PhoneAgent(Agent):
                     + (" A picture was sent to you instead: describe it, but you cannot tap by number now."
                        if seen else "") + " To act, look again in a moment, or run 'home'.")
         text = compress(screen)
-        if picture or (needs_picture(screen) and screen.app != self._pictured_app):
-            self._pictured_app = screen.app
+        if picture or (needs_picture(screen) and page_key(screen) != self._pictured_app):
+            self._pictured_app = page_key(screen)
             text += await self._send_picture()
         log.info("look_at_screen -> %s", _private(text))
         return text
@@ -128,8 +131,8 @@ class PhoneAgent(Agent):
         text = report.for_model() + (
             "\nIf the task is not done yet, call run_commands now with the next step.")
         # A picture costs 1 to 2 s and slows the model: send one per app, and more only when asked.
-        if report.screen and needs_picture(report.screen) and report.screen.app != self._pictured_app:
-            self._pictured_app = report.screen.app
+        if report.screen and needs_picture(report.screen) and page_key(report.screen) != self._pictured_app:
+            self._pictured_app = page_key(report.screen)
             text += await self._send_picture()
         log.info("run_commands -> %s", _private(text))
         return text

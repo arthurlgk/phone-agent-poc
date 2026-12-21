@@ -136,6 +136,22 @@ def snapshot_id_for(elements: list[Element]) -> str:
     return hashlib.sha1(raw.encode()).hexdigest()[:10]
 
 
+def where(e: "Element", width: int, height: int) -> str:
+    """Where an item is, in words, for items with no name: 'top left', 'middle right'."""
+    if not width or not height:
+        return ""
+    x, y = e.center
+    row = ("top", "middle", "bottom")[min(2, y * 3 // height)]
+    col = ("left", "center", "right")[min(2, x * 3 // width)]
+    return f"{row} {col}"
+
+
+def page_key(screen: "Screen") -> str:
+    """Same app page, even after a scroll: the app plus its first few names (top bar, tabs)."""
+    names = [e.label for e in screen.elements if e.label][:3]
+    return screen.app + "|" + "|".join(names)
+
+
 def compress(screen: Screen, max_elements: int = 120) -> str:
     """The screen as short text lines for the model: '#12 Button "Request UberX" [tap]'."""
     lines = [f"screen {screen.snapshot_id} app={screen.app} {screen.width}x{screen.height}"]
@@ -144,6 +160,8 @@ def compress(screen: Screen, max_elements: int = 120) -> str:
         parts = [f"#{e.id}", e.type]
         if text:
             parts.append(json.dumps(text[:80], ensure_ascii=False))
+        elif e.actions and not e.value:  # a card or picture with no name: say where it is
+            parts.append(f"(no name, {where(e, screen.width, screen.height)})")
         if e.value and e.value != e.label:
             parts.append(f"value={json.dumps(e.value[:60], ensure_ascii=False)}")
         if not e.enabled:
