@@ -53,6 +53,7 @@ struct TalkView: View {
                 Button("Setup") { setup = true }
                 Spacer()
                 if control.on, !busy { Button("Turn off phone control") { Task { await control.turnOff() } } }
+                if !control.on, !busy { Button("Start phone control") { voice.startControl() } }
             }.font(.subheadline).tint(.quiet).frame(minHeight: 44)
             Text(headline).font(.system(.largeTitle, design: .rounded, weight: .semibold)).foregroundStyle(Color.ink)
                 .contentTransition(.opacity)

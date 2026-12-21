@@ -105,6 +105,16 @@ import UIKit
         say("phone control off")
     }
 
+    private static func answers(_ s: NETunnelProviderSession) async -> Bool {
+        await withCheckedContinuation { done in
+            let once = OnceFlag()
+            do {
+                try s.sendProviderMessage(Data("ping".utf8)) { r in if once.take() { done.resume(returning: r != nil) } }
+            } catch { if once.take() { done.resume(returning: false) }; return }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { if once.take() { done.resume(returning: false) } }
+        }
+    }
+
     /// iOS's developer service answers only while Wi-Fi is on. After it starts, cellular is enough.
     private static func network() async -> (wifi: Bool, name: String) {
         await withCheckedContinuation { done in
@@ -147,7 +157,13 @@ import UIKit
         m.isEnabled = true
         try await m.saveToPreferences()
         try await m.loadFromPreferences()
-        // After an app restart iOS can report "connected" for an extension that is gone: always start it again.
+        // Keep a tunnel that is on and answers: iOS cannot start a VPN with no network, and the developer
+        // service may start only with cellular data off. After an app restart iOS can report "connected" for
+        // an extension that is gone, so ask it first.
+        if m.connection.status == .connected, let s = m.connection as? NETunnelProviderSession, await Self.answers(s) {
+            say("local vpn: on (kept)")
+            return
+        }
         m.connection.stopVPNTunnel()
         for _ in 0 ..< 20 where m.connection.status != .disconnected { try await Task.sleep(nanoseconds: 250_000_000) }
         try m.connection.startVPNTunnel()
@@ -217,6 +233,11 @@ import UIKit
         d.append(Data(count: Int(bytes)))
         return d
     }
+}
+
+final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock(); private var done = false
+    func take() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
 }
 
 struct Problem: LocalizedError {

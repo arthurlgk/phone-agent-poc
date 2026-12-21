@@ -32,5 +32,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
+    /// The app asks "are you there?" before it uses a tunnel that iOS reports as connected.
+    override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
+        completionHandler?(Data("ok".utf8))
+    }
+
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) { completionHandler() }
 }

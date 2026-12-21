@@ -54,6 +54,22 @@ import SwiftUI
 
     func stop() { end(.idle) }
 
+    /// Phone control only, with no call to the agent: it needs no internet. For a start with cellular data off.
+    func startControl() {
+        guard task == nil, room == nil else { return }
+        stage = .starting("Getting ready")
+        task = Task {
+            do {
+                try await control.turnOn { self.stage = .starting($0) }
+                stage = .idle
+            } catch is CancellationError {} catch {
+                control.say("start failed: \(error.localizedDescription)")
+                stage = .failed(error.localizedDescription)
+            }
+            task = nil
+        }
+    }
+
     private func end(_ s: Stage) {
         task?.cancel()
         let old = room
