@@ -1,3 +1,4 @@
+import UIKit
 import AVFoundation
 import LiveKit
 import SwiftUI
@@ -53,6 +54,64 @@ import SwiftUI
     }
 
     func stop() { end(.idle) }
+
+    static let dataOff = "Self Start Data Off", dataOn = "Self Start Data On"
+
+    /// Start with no Wi-Fi. iOS's developer service answers on cellular only while cellular data is off
+    /// (the same order as StikDebug and SideStore use): VPN on with data on, then two user-made Shortcuts
+    /// turn cellular data off and on around the start. Each Shortcut comes back here by x-success.
+    func startAnywhere() {
+        guard task == nil, room == nil else { return }
+        stage = .starting("Getting ready")
+        task = Task {
+            if await PhoneControl.network().wifi { task = nil; startControl(); return }
+            defer { task = nil }
+            do {
+                stage = .starting("Turning on the local VPN")
+                try await control.vpnOnly()
+                stage = .starting("Turning cellular data off for a moment")
+                control.say("running shortcut: \(Self.dataOff)")
+                runShortcut(Self.dataOff, then: "start")
+            } catch {
+                stage = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// selfstart://start (data is off now), selfstart://ready (data is on again), selfstart://shortcut-failed.
+    func handle(_ url: URL) {
+        control.say("opened by \(url.absoluteString)")
+        switch url.host {
+        case "start":
+            guard task == nil else { return }
+            stage = .starting("Starting phone control. Allow it if iOS asks.")
+            task = Task {
+                var why: String?
+                do { try await control.turnOn { self.stage = .starting($0) } } catch { why = error.localizedDescription }
+                if let why { control.say("start failed: \(why)") }
+                stage = .starting("Turning cellular data on again")
+                pending = why
+                runShortcut(Self.dataOn, then: "ready")
+                task = nil
+            }
+        case "ready":
+            stage = pending.map { .failed($0) } ?? .idle
+            pending = nil
+        default:
+            stage = .failed("A Shortcut did not run. Check Setup > Start with no Wi-Fi. "
+                + "If cellular data is off, turn it on in Settings > Cellular.")
+        }
+    }
+
+    private var pending: String?
+
+    private func runShortcut(_ name: String, then next: String) {
+        var c = URLComponents(string: "shortcuts://x-callback-url/run-shortcut")!
+        c.queryItems = [URLQueryItem(name: "name", value: name), URLQueryItem(name: "x-success", value: "selfstart://\(next)"),
+                        URLQueryItem(name: "x-error", value: "selfstart://shortcut-failed"),
+                        URLQueryItem(name: "x-cancel", value: "selfstart://shortcut-failed")]
+        UIApplication.shared.open(c.url!)
+    }
 
     /// Phone control only, with no call to the agent: it needs no internet. For a start with cellular data off.
     func startControl() {

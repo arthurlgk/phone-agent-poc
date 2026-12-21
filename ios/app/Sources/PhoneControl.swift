@@ -117,7 +117,7 @@ import UIKit
     }
 
     /// iOS's developer service answers only while Wi-Fi is on. After it starts, cellular is enough.
-    private static func network() async -> (wifi: Bool, name: String) {
+    static func network() async -> (wifi: Bool, name: String) {
         await withCheckedContinuation { done in
             let m = NWPathMonitor()
             m.pathUpdateHandler = { path in
@@ -165,6 +165,12 @@ import UIKit
     }
 
     /// Routes only 10.7.0.1, and loops it back to this phone. No other traffic goes through it.
+    /// Only the local VPN, while there is still a network: iOS cannot start a VPN without one.
+    func vpnOnly() async throws {
+        try prepareAudio()
+        try await vpnOn()
+    }
+
     private func vpnOn() async throws {
         let m = try await NETunnelProviderManager.loadAllFromPreferences().first ?? NETunnelProviderManager()
         let p = NETunnelProviderProtocol()

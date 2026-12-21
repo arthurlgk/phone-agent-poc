@@ -42,6 +42,8 @@ targets:
       properties:
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
+        CFBundleURLTypes: [{CFBundleURLName: ai.luka.gekai.SelfStart, CFBundleURLSchemes: [selfstart]}]
+        LSApplicationQueriesSchemes: [shortcuts]
         CFBundleDisplayName: Self Start
         NSMicrophoneUsageDescription: The agent hears what you ask it to do on your phone.
         NSLocalNetworkUsageDescription: Starts phone control on this iPhone.

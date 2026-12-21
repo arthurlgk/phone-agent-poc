@@ -5,7 +5,7 @@ import SwiftUI
         _ = SignIn.load() // moves setup.json to the Keychain
         if CommandLine.arguments.contains("-talk") { VoiceSession.shared.talk() } // same as the Talk button
     }
-    var body: some Scene { WindowGroup { TalkView() } }
+    var body: some Scene { WindowGroup { TalkView().onOpenURL { VoiceSession.shared.handle($0) } } }
 }
 
 private extension Color {
@@ -53,7 +53,7 @@ struct TalkView: View {
                 Button("Setup") { setup = true }
                 Spacer()
                 if control.on, !busy { Button("Turn off phone control") { Task { await control.turnOff() } } }
-                if !control.on, !busy { Button("Start phone control") { voice.startControl() } }
+                if !control.on, !busy { Button("Start phone control") { voice.startAnywhere() } }
             }.font(.subheadline).tint(.quiet).frame(minHeight: 44)
             Text(headline).font(.system(.largeTitle, design: .rounded, weight: .semibold)).foregroundStyle(Color.ink)
                 .contentTransition(.opacity)
@@ -103,6 +103,15 @@ struct SetupView: View {
                     Button("Save") { saved = SignIn(url: url, code: code).save(); url = ""; code = "" }
                         .disabled(!url.hasPrefix("https://") || code.isEmpty)
                 }.textInputAutocapitalization(.never).autocorrectionDisabled()
+                Section("Start with no Wi-Fi") {
+                    Text("""
+                    On cellular, phone control can start only while cellular data is off for a moment. \
+                    Self Start does this with two Shortcuts. Make them once in the Shortcuts app:
+                    1. New Shortcut named “\(VoiceSession.dataOff)”, with one action: Set Cellular Data to Off.
+                    2. New Shortcut named “\(VoiceSession.dataOn)”, with one action: Set Cellular Data to On.
+                    Then tap “Start phone control” with the local VPN able to turn on (cellular data on).
+                    """).font(.callout)
+                }
                 Section("Log") {
                     Text(control.lines.suffix(40).joined(separator: "\n")).font(.caption.monospaced()).textSelection(.enabled)
                 }
