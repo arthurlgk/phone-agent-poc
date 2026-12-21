@@ -38,7 +38,9 @@ struct TalkView: View {
     }
     private var detail: String {
         switch voice.stage {
-        case .idle: "Tap Talk, then say it. For example: “Open Settings and find Wi-Fi.”"
+        case .idle: control.on
+            ? "Phone control is on, so Talk also works on cellular. Tap Talk, then say it."
+            : "Tap Talk, then say it. For example: “Open Settings and find Wi-Fi.” The first start needs Wi-Fi."
         case let .starting(s), let .failed(s): s
         case .live: "Keep talking in any app. Come back here to stop."
         }

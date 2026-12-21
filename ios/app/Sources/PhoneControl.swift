@@ -1,4 +1,5 @@
 import AVFoundation
+import Network
 import NetworkExtension
 import UIKit
 
@@ -60,6 +61,8 @@ import UIKit
         try prepareAudio()
         step("Turning on the local VPN")
         try await vpnOn()
+        let net = await Self.network()
+        say("network: \(net.name)")
         step("Starting phone control. Enter your passcode if iOS asks.")
         startRunner()
         var again = true
@@ -73,10 +76,16 @@ import UIKit
             } else if !running {
                 throw Problem(imageMissing
                     ? "iOS removed the developer files after a restart. Connect the iPhone to your Mac once, then try again."
+                    : !net.wifi
+                    ? "Phone control starts only on Wi-Fi. Turn on Wi-Fi once, then it keeps working on cellular."
                     : "Phone control did not start. \(lastError)")
             }
             if await wda.isReady() {
-                try await wda.start()
+                do { try await wda.start() } catch {
+                    say("runner start failed: \(error.localizedDescription)")
+                    throw Problem(net.wifi ? error.localizedDescription
+                        : "Phone control starts only on Wi-Fi. Turn on Wi-Fi once, then it keeps working on cellular.")
+                }
                 await wda.setApps(apps)
                 say("apps found: \(apps.count)")
                 on = true
@@ -94,6 +103,21 @@ import UIKit
         all?.first?.connection.stopVPNTunnel()
         player?.stop()
         say("phone control off")
+    }
+
+    /// iOS's developer service answers only while Wi-Fi is on. After it starts, cellular is enough.
+    private static func network() async -> (wifi: Bool, name: String) {
+        await withCheckedContinuation { done in
+            let m = NWPathMonitor()
+            m.pathUpdateHandler = { path in
+                m.cancel()
+                let types = path.availableInterfaces.map(\.type)
+                let wifi = types.contains(.wifi)
+                let name = wifi ? "Wi-Fi" : types.contains(.cellular) ? "cellular" : path.status == .satisfied ? "other" : "none"
+                done.resume(returning: (wifi, name))
+            }
+            m.start(queue: .global())
+        }
     }
 
     private func startRunner() {

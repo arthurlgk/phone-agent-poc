@@ -163,7 +163,10 @@ struct AppNames {
     }
 }
 
-struct WDAError: Error { let text: String }
+struct WDAError: LocalizedError {
+    let text: String
+    var errorDescription: String? { "Phone control did not answer: \(text.prefix(300))" }
+}
 
 actor WDA {
     private let base: String
