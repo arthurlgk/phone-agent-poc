@@ -160,7 +160,8 @@ static PREP: Mutex<Option<std::ffi::CString>> = Mutex::new(None);
 #[unsafe(no_mangle)]
 pub extern "C" fn selfstart_pair_prepare(name: *const c_char, pinless: i32) -> *const c_char {
     let name = cs(name);
-    let l = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
+    // "::" takes IPv4 too on Apple systems; iOS may connect to itself over IPv6.
+    let l = std::net::TcpListener::bind(("::", 0)).or_else(|_| std::net::TcpListener::bind(("0.0.0.0", 0))).unwrap();
     let port = l.local_addr().unwrap().port();
     let pf = RpPairingFile::generate(&name);
     let mut info = PairableHostInfo::generate(&name, "Mac17,7");

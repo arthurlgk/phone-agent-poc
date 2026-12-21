@@ -96,10 +96,11 @@ struct SetupView: View {
         NavigationStack {
             Form {
                 Section("This iPhone") {
-                    LabeledContent("Pairing", value: control.isPaired ? "Done" : "Connect to your Mac once")
+                    LabeledContent("Pairing", value: control.isPaired ? "Done" : "Not paired")
                     LabeledContent("Phone control", value: control.on ? "On" : "Off")
                     LabeledContent("Access code", value: saved ? "Saved" : "Missing")
                 }
+                PairSection()
                 Section("Change the access code") {
                     TextField("Service address (https://…)", text: $url).keyboardType(.URL)
                     SecureField("Access code", text: $code)
@@ -129,6 +130,29 @@ struct SetupView: View {
             }
             .navigationTitle("Setup").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
+        }
+    }
+}
+
+
+struct PairSection: View {
+    @ObservedObject var pairing = Pairing.shared
+
+    var body: some View {
+        Section("Pair this iPhone (no computer)") {
+            switch pairing.state {
+            case .idle, .failed:
+                if case let .failed(why) = pairing.state { Text(why).font(.callout).foregroundStyle(.red) }
+                Button("Pair this iPhone") { pairing.start() }
+                Text("Needs Wi-Fi and Developer Mode. After you tap the button, open Settings > Privacy & Security > Developer Mode, and tap “Pair with \(Pairing.hostName)” under Other Devices.").font(.callout)
+            case .waiting:
+                Label("Waiting. Open Settings > Privacy & Security > Developer Mode, then tap “Pair with \(Pairing.hostName)”.", systemImage: "antenna.radiowaves.left.and.right").font(.callout)
+            case let .code(code):
+                Text("Type this code in Settings:").font(.callout)
+                Text(code).font(.system(size: 40, weight: .semibold, design: .monospaced)).textSelection(.enabled)
+            case .done:
+                Label("Paired. You can start phone control now.", systemImage: "checkmark.circle")
+            }
         }
     }
 }

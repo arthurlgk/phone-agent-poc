@@ -41,6 +41,7 @@ targets:
       path: Sources/Info.plist
       properties:
         UIBackgroundModes: [audio]
+        NSBonjourServices: [_remotepairing-pairable-host._tcp]
         UILaunchScreen: {}
         CFBundleURLTypes: [{CFBundleURLName: ai.luka.gekai.SelfStart, CFBundleURLSchemes: [selfstart]}]
         LSApplicationQueriesSchemes: [shortcuts]
