@@ -25,6 +25,7 @@ import UIKit
     var onAudioBack: (() -> Void)?
     private var observers: [NSObjectProtocol] = []
     private var recovery: Task<Void, Never>?
+    private var resetting = false
 
     func say(_ s: String) { Self.log(s) }
     nonisolated static func log(_ s: String) {
@@ -138,6 +139,23 @@ import UIKit
             let r = selfstart_run(file, host, bundle) { p in if let p { PhoneControl.log(String(cString: p)) } }
             PhoneControl.log("runner session ended (\(r))")
             Task { @MainActor in PhoneControl.shared.ended() }
+        }
+    }
+
+    /// The runner can lose its testing permission (seen after Wi-Fi went off) while it still answers.
+    /// Then every step fails. End it, and turn the local VPN on again while there is a network, so the
+    /// next start can work, also with the cellular-data-off steps.
+    func checkPermission(_ error: String) {
+        guard error.contains("Not authorized for performing UI test"), on, !resetting else { return }
+        resetting = true; on = false
+        say("runner lost its testing permission; ending it")
+        onStop?("Phone control lost its permission. Tap Talk or Start phone control to start it again.")
+        Task {
+            let all = try? await NETunnelProviderManager.loadAllFromPreferences()
+            all?.first?.connection.stopVPNTunnel()
+            for _ in 0 ..< 30 where running { try? await Task.sleep(nanoseconds: 200_000_000) }
+            do { try await vpnOn() } catch { say("local vpn not on again: \(error.localizedDescription)") }
+            resetting = false
         }
     }
 

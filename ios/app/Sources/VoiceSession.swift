@@ -127,6 +127,7 @@ import SwiftUI
             } catch {
                 let why = (error as? WDAError)?.text ?? error.localizedDescription
                 PhoneControl.log("read failed \(ms()) ms: \(why.prefix(200))")
+                await self.control.checkPermission(why)
                 throw Problem(why)
             }
         }
@@ -136,6 +137,7 @@ import SwiftUI
             let cmd = Command(d["command"] as? [String: Any] ?? [:]), id = d["snapshot_id"] as? String ?? ""
             let t = Date()
             let out = try await self.during { await wda.act(id, cmd) }
+            if !out.ok { await self.control.checkPermission(out.detail ?? "") }
             PhoneControl.log("act \(cmd.op) \(cmd.app ?? "") ok=\(out.ok) \(out.error ?? "") \((out.detail ?? "").prefix(200)) \(Int(Date().timeIntervalSince(t) * 1000)) ms")
             return out.json
         }
