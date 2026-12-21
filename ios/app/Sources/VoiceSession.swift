@@ -98,7 +98,11 @@ import SwiftUI
             stage = pending.map { .failed($0) } ?? .idle
             pending = nil
         default:
-            stage = .failed("A Shortcut did not run. Check Setup > Start with no Wi-Fi. "
+            let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            func item(_ n: String) -> String? { q.first { $0.name == n }?.value }
+            let name = item("step") == "ready" ? Self.dataOn : Self.dataOff
+            let why = item("cancel") != nil ? "it was stopped" : item("errorMessage") ?? "no reason given"
+            stage = .failed("The Shortcut “\(name)” did not run (\(why)). Check its name in Setup > Start with no Wi-Fi. "
                 + "If cellular data is off, turn it on in Settings > Cellular.")
         }
     }
@@ -108,8 +112,8 @@ import SwiftUI
     private func runShortcut(_ name: String, then next: String) {
         var c = URLComponents(string: "shortcuts://x-callback-url/run-shortcut")!
         c.queryItems = [URLQueryItem(name: "name", value: name), URLQueryItem(name: "x-success", value: "selfstart://\(next)"),
-                        URLQueryItem(name: "x-error", value: "selfstart://shortcut-failed"),
-                        URLQueryItem(name: "x-cancel", value: "selfstart://shortcut-failed")]
+                        URLQueryItem(name: "x-error", value: "selfstart://shortcut-failed?step=\(next)"),
+                        URLQueryItem(name: "x-cancel", value: "selfstart://shortcut-failed?step=\(next)&cancel=1")]
         UIApplication.shared.open(c.url!)
     }
 
