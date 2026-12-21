@@ -58,6 +58,9 @@ struct TalkView: View {
             Text(headline).font(.system(.largeTitle, design: .rounded, weight: .semibold)).foregroundStyle(Color.ink)
                 .contentTransition(.opacity)
             Text(detail).font(.body).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
+            if case let .failed(why) = voice.stage, why.contains("Shortcut") {
+                Button("Add the Shortcuts") { setup = true }.buttonStyle(.bordered).tint(.go)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
@@ -103,6 +106,14 @@ struct SetupView: View {
                     Button("Save") { saved = SignIn(url: url, code: code).save(); url = ""; code = "" }
                         .disabled(!url.hasPrefix("https://") || code.isEmpty)
                 }.textInputAutocapitalization(.never).autocorrectionDisabled()
+                Section("Add the two Shortcuts") {
+                    Text("Tap each one, choose Shortcuts, then tap Add Shortcut.").font(.callout)
+                    ForEach([VoiceSession.dataOff, VoiceSession.dataOn], id: \.self) { name in
+                        if let file = Bundle.main.url(forResource: name, withExtension: "shortcut") {
+                            ShareLink(item: file) { Label("Add “\(name)”", systemImage: "plus.circle") }
+                        }
+                    }
+                }
                 Section("Start with no Wi-Fi") {
                     Text("""
                     On cellular, phone control can start only while cellular data is off for a moment. \

@@ -16,7 +16,7 @@ targets:
   SelfStart:
     type: application
     platform: iOS
-    sources: [Sources, Device]
+    sources: [Sources, Device, {path: Resources/Shortcuts, buildPhase: resources}]
     dependencies:
       - target: Tunnel
       - package: LiveKit
