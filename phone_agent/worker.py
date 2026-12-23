@@ -17,7 +17,9 @@ from livekit.plugins import google
 
 from .device_rpc import LiveKitDevice
 from .protocol import EVENT_TOPIC, DeviceUnavailable, compress, needs_picture, page_key
+from . import recorder as rec
 from .runner import Runner
+from .task_run import DEFAULT_TASKS, TaskRun, load_tasks
 
 log = logging.getLogger("phone-agent")
 # Screen text and speech are private. The cloud sets LOG_SCREENS=0, so its logs keep only sizes.
@@ -70,14 +72,19 @@ Rules:
   ask "Should I?". Call again with confirmed=true only after a clear yes.
 - Speak little while you work: a few words of status when a step takes long, or one short question.
 - Payments, passwords and logins: hand them to the user.
+Data run (only when the user asks for "the data run" or "the task list"):
+- Call start_data_run. Tasks then come to you one at a time. Do each one, then call finish_task.
+- If the user says stop during a data run, call stop_data_run.
 """
 
 
 class PhoneAgent(Agent):
-    def __init__(self, runner: Runner, device: LiveKitDevice) -> None:
+    def __init__(self, runner: Runner, device: LiveKitDevice, recorder: rec.Recorder | None = None) -> None:
         super().__init__(instructions=INSTRUCTIONS)
         self.runner = runner
         self.device = device
+        self.recorder = recorder
+        self.data_run: TaskRun | None = None
         self._pictured_app = ""
 
     async def _send_picture(self) -> str:
@@ -127,6 +134,8 @@ class PhoneAgent(Agent):
             confirmed: True only after the user said yes to a risky step.
         """
         log.info("run_commands confirmed=%s: %s", confirmed, _private(commands))
+        if self.recorder:
+            self.recorder.note_batch(commands)
         report = await self.runner.run(commands, confirmed=confirmed)
         text = report.for_model() + (
             "\nIf the task is not done yet, call run_commands now with the next step.")
@@ -136,6 +145,42 @@ class PhoneAgent(Agent):
             text += await self._send_picture()
         log.info("run_commands -> %s", _private(text))
         return text
+
+    @function_tool()
+    async def start_data_run(self, context: RunContext) -> str:
+        """Start the data run: a fixed list of phone tasks, saved as training data. Only when the user asks."""
+        if not self.recorder:
+            return "the data run is off on this server (no TRAJECTORY_DIR). Tell the user."
+
+        async def ask(prompt: str) -> None:
+            self.session.generate_reply(instructions=prompt)
+
+        async def reset() -> None:
+            await self.runner.run("home")
+
+        self.data_run = TaskRun(self.recorder, load_tasks(os.environ.get("TASKS_FILE") or DEFAULT_TASKS),
+                                ask=ask, reset=reset, cancel=self.runner.cancel,
+                                timeout_s=float(os.environ.get("TASK_TIMEOUT_S", "240")))
+        return self.data_run.start()
+
+    @function_tool()
+    async def finish_task(self, context: RunContext, status: str, answer: str = "") -> str:
+        """End the current data run task.
+
+        Args:
+            status: "success" if the task is done, "fail" if you could not do it.
+            answer: What the task asked you to find, or why it failed, in a few words.
+        """
+        if not self.data_run:
+            return "no data run is running"
+        return self.data_run.finish(status, answer)
+
+    @function_tool()
+    async def stop_data_run(self, context: RunContext) -> str:
+        """Stop the data run at once, when the user says stop."""
+        if not self.data_run:
+            return "no data run is running"
+        return self.data_run.stop("user said stop")
 
 
 # One warm process is enough: one user, one phone.
@@ -149,10 +194,12 @@ async def entrypoint(ctx: JobContext) -> None:
     # metadata. With the Mac bridge there are two participants, and the names come from the environment.
     who = json.loads(ctx.job.metadata or "{}")
     identity = who.get("phone") or os.environ.get("PHONE_IDENTITY", "phone")
-    device = LiveKitDevice(ctx.room, identity)
+    model = os.environ.get("GEMINI_MODEL", "gemini-4-live")
+    device, recorder = rec.from_env(LiveKitDevice(ctx.room, identity), agent_info={"model": model})
     runner = Runner(device)
+    agent = PhoneAgent(runner, device, recorder)
 
-    session = AgentSession(llm=google.realtime.RealtimeModel(model=os.environ.get("GEMINI_MODEL", "gemini-4-live"), voice="Puck"))
+    session = AgentSession(llm=google.realtime.RealtimeModel(model=model, voice="Puck"))
 
     @session.on("user_state_changed")
     def _barge_in(ev) -> None:  # the user started to talk: drop queued commands
@@ -169,6 +216,8 @@ async def entrypoint(ctx: JobContext) -> None:
         item = ev.item
         if getattr(item, "role", None) == "assistant" and getattr(item, "text_content", None):
             log.info("AGENT: %s", _private(item.text_content))
+            if recorder:
+                recorder.note_said(item.text_content)
 
     @session.on("close")
     def _done(_ev) -> None:  # the user left: end the job, so it stops costing money
@@ -181,10 +230,12 @@ async def entrypoint(ctx: JobContext) -> None:
         event = json.loads(packet.data)
         if event.get("type") == "user_touch":
             runner.cancel("user touched the screen")
+            if agent.data_run:
+                agent.data_run.stop("user touched the screen")
 
     # Link voice to the user, never to the phone bridge (it joins first, and RoomIO links the first participant).
     user = who.get("user") or os.environ.get("USER_IDENTITY", "me")
-    await session.start(agent=PhoneAgent(runner, device), room=ctx.room,
+    await session.start(agent=agent, room=ctx.room,
                         room_options=room_io.RoomOptions(participant_identity=user))
     await session.generate_reply(instructions="Greet the user in five words and ask what to do on the phone.")
 

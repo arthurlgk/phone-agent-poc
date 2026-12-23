@@ -77,6 +77,31 @@ screen text and speech out of the logs.
 
 Do not start a local worker with the same `.env`: LiveKit would share the sessions between both workers.
 
+## Record trajectory data (data run)
+
+The worker can save each agent step as training data. One task is one folder: `episode.json` (goal, and for each
+step the planned screen, the command, the result and the time) and one JPEG for each step. The recorder saves
+nothing in a normal voice session. It saves only during a data run.
+
+1. The user says "start the data run". The model calls `start_data_run`.
+2. The worker sends the tasks in `phone_agent/data_tasks.json` one at a time. Before each task, it runs `home`.
+3. The model does the task, then calls `finish_task` with `success` or `fail`. A task with no finish in
+   `TASK_TIMEOUT_S` (default 240) ends as `timeout`.
+4. "Stop" by voice, or a touch on the screen, stops the whole run.
+
+| Variable | Use |
+| --- | --- |
+| `TRAJECTORY_DIR` | Folder for the episodes. With no value, the data run is off |
+| `TRAJECTORY_SCREENSHOTS` | `0` turns the step pictures off. Default `1` |
+| `TASKS_FILE` | Another task list in the same JSON form |
+| `TASK_TIMEOUT_S` | Time limit for one task, in seconds |
+
+The status in `episode.json` comes from the model (`"judge": "agent"`). A step with `device_error` turns a fail
+into `infra_error`. Text typed into a password field is saved as `<secret>`, and that step has no picture.
+
+On Railway: add a volume to `voice-agent`, mounted at `/data`, and set `TRAJECTORY_DIR=/data/trajectories`.
+The image runs as `nobody`, and a Railway volume belongs to root, so also set `RAILWAY_RUN_UID=0`.
+
 ## Stage 2 plan: no Mac
 
 WhalePhone shows the path. The app pairs with its own iPhone as a Wi-Fi computer and then uses the developer services.

@@ -1,0 +1,25 @@
+{
+ "note": "First data run on Gekai's iPhone. Allow list: Settings, Clock, Calendar, Notes, Maps, Weather, Safari. Read-only or easy to undo. Gekai reviews this list before the first run.",
+ "tasks": [
+  {"id": "settings-ios-version", "goal": "Open Settings and find the iOS version number. Say the number."},
+  {"id": "settings-free-storage", "goal": "In Settings, find how much storage is used and how much is free. Say both numbers."},
+  {"id": "settings-wifi-name", "goal": "In Settings, find the name of the Wi-Fi network that the phone uses now, or say that it uses none."},
+  {"id": "settings-battery-health", "goal": "In Settings, find the battery maximum capacity. Say the percent."},
+  {"id": "settings-phone-name", "goal": "In Settings, find the name of this iPhone. Say it."},
+  {"id": "settings-auto-lock", "goal": "In Settings, find the Auto-Lock time. Say it. Do not change it."},
+  {"id": "settings-software-update", "goal": "In Settings, open Software Update and say what it shows. Do not install anything."},
+  {"id": "clock-alarms-list", "goal": "Open Clock and say which alarms exist and which are on. Change nothing."},
+  {"id": "clock-world-add-tokyo", "goal": "In Clock, add Tokyo to World Clock. Then say the time in Tokyo."},
+  {"id": "clock-world-remove-tokyo", "goal": "In Clock, remove Tokyo from World Clock. Leave the other cities."},
+  {"id": "clock-timer-start-stop", "goal": "In Clock, start a 1 minute timer, then cancel it."},
+  {"id": "calendar-today", "goal": "Open Calendar and say the events of today, or say that there are none."},
+  {"id": "calendar-next-week", "goal": "In Calendar, go to next Monday and say its events, or say that there are none."},
+  {"id": "notes-count", "goal": "Open Notes and say how many notes are in the main list at the top. Open no note."},
+  {"id": "notes-create-test", "goal": "In Notes, make a new note with the text: trajectory test 1. Then go back to the list."},
+  {"id": "notes-delete-test", "goal": "In Notes, find the note with the text trajectory test 1 and delete it. Touch no other note."},
+  {"id": "maps-coffee-near", "goal": "Open Maps and search for coffee. Say the name of the first result and its distance."},
+  {"id": "maps-directions-time", "goal": "In Maps, find the walking time from here to Harvard Square. Do not start the route."},
+  {"id": "weather-tomorrow", "goal": "Open Weather and say the high and low for tomorrow in this city."},
+  {"id": "safari-search", "goal": "Open Safari, search for LiveKit Agents docs, and say the title of the first result. Open no link."}
+ ]
+}
